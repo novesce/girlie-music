@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Globalization;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace GirlieMusic;
+
+// Public metadata only. Account access and playback stay in Apple's player.
+internal sealed class Catalog
+{
+    private const int MaxBytes = 3 * 1024 * 1024;
+    private const string BadResponse = "Apple returned an unfamiliar catalog response.";
+    private static readonly HttpClient SharedClient = CreateClient();
+    private readonly HttpClient client;
+    private readonly string cacheDir;
+    private readonly Queue<DateTimeOffset> searches = new();
+    private readonly Dictionary<string, DateTimeOffset> retryAfter = new();
+
+    public Catalog() : this(SharedClient, CacheDirectory()) { }
+
+    private static string CacheDirectory()
+    {
+        string? root = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
+        if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
+            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".cache");
+        return Path.Combine(root, "girlie-music");
+    }
+
+    internal Catalog(HttpClient client, string cacheDir)
+    {
+        this.client = client;
+        this.cacheDir = cacheDir;
+    }
+
+    private static HttpClient CreateClient()
+    {
+        var http = new HttpClient(new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            UseCookies = false,
+            MaxAutomaticRedirections = 3,
+            ConnectTimeout = TimeSpan.FromMilliseconds(4500),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        })
+        {
+            MaxResponseContentBufferSize = MaxBytes,
+            Timeout = TimeSpan.FromSeconds(12)
+        };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("GirlieMusic/1.0 (Linux; Apple Music desktop client)");
+        return http;
+    }
+
+    public async Task<string> Fetch(JsonObject args, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string market = Field(args, "market");
+        string query = Field(args, "query").Trim();
+        if (market.Length != 2 || !market.All(char.IsAsciiLetterLower) || Encoding.UTF8.GetByteCount(query) > 512)
+            throw new ArgumentException("Choose a storefront and enter a shorter search.");
+
+        bool search = query.Length > 0;
+        var url = new Uri(search
+            ? $"https://itunes.apple.com/search?media=music&entity=song&country={market}&limit=50&term={Uri.EscapeDataString(query)}"
+            : $"https://rss.marketingtools.apple.com/api/v2/{market}/music/most-played/50/songs.json");
+        string file = Path.Combine(cacheDir, $"top-{market}.json");
+        JsonArray? cached = null;
+        if (!search)
+        {
+            var (tracks, fresh) = await ReadCache(file, token);
+            bool refresh = args["refresh"] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
+            if (tracks != null && fresh && !refresh)
+                return new JsonObject { ["tracks"] = tracks, ["cached"] = true }.ToJsonString();
+            cached = tracks;
+        }
+
+        try
+        {
+            CheckLimit(url, search);
+            using var response = await client.GetAsync(url, token);
+            if (response.StatusCode == HttpStatusCode.TooManyRequests ||
+                (response.StatusCode == HttpStatusCode.ServiceUnavailable && response.Headers.RetryAfter != null))
+            {
+                var retry = response.Headers.RetryAfter;
+                var until = retry?.Date ?? DateTimeOffset.UtcNow + (retry?.Delta ?? TimeSpan.FromMinutes(1));
+                lock (retryAfter) retryAfter[url.Host] = until;
+                throw WaitMessage(until);
+            }
+            if (response.StatusCode != HttpStatusCode.OK)
+                throw new HttpRequestException($"Apple catalog returned HTTP {(int)response.StatusCode}. Please retry later.",
+                    null, response.StatusCode);
+            byte[] body = await response.Content.ReadAsByteArrayAsync(token);
+            var tracks = Parse(body, search);
+            token.ThrowIfCancellationRequested();
+            if (!search) await SaveCache(file, body, token);
+            return new JsonObject { ["tracks"] = tracks }.ToJsonString();
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidDataException)
+        {
+            token.ThrowIfCancellationRequested();
+            if (cached != null)
+                return new JsonObject { ["tracks"] = cached, ["stale"] = true }.ToJsonString();
+            if (e is OperationCanceledException)
+                throw new TimeoutException("Apple catalog timed out. Please try again.", e);
+            if (e is HttpRequestException { StatusCode: null })
+                throw new HttpRequestException("Could not reach Apple. Check your connection and try again.", e);
+            throw;
+        }
+    }
+
+    // Apple's Search API allows roughly 20 calls per minute. Keep only timestamps.
+    private void CheckLimit(Uri url, bool search)
+    {
+        lock (retryAfter)
+        {
+            var now = DateTimeOffset.UtcNow;
+            if (retryAfter.TryGetValue(url.Host, out var until) && until > now)
+                throw WaitMessage(until);
+            if (!search) return;
+            while (searches.TryPeek(out var first) && first <= now.AddMinutes(-1)) searches.Dequeue();
+            if (searches.Count >= 20) throw WaitMessage(searches.Peek().AddMinutes(1));
+            searches.Enqueue(now);
+        }
+    }
+
+    private static HttpRequestException WaitMessage(DateTimeOffset until)
+    {
+        double seconds = Math.Max(1, Math.Ceiling((until - DateTimeOffset.UtcNow).TotalSeconds));
+        return new HttpRequestException($"Apple catalog is busy. Try again in {seconds} seconds.",
+            null, HttpStatusCode.TooManyRequests);
+    }
+
+    private async Task<(JsonArray? Tracks, bool Fresh)> ReadCache(string file, CancellationToken token)
+    {
+        try
+        {
+            var info = new FileInfo(file);
+            if (info.Exists && info.Length is > 0 and <= MaxBytes)
+            {
+                var age = DateTime.UtcNow - info.LastWriteTimeUtc;
+                var tracks = Parse(await File.ReadAllBytesAsync(file, token), false);
+                return (tracks, age >= TimeSpan.Zero && age < TimeSpan.FromHours(2));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
+        return (null, false);
+    }
+
+    // Cache raw charts so the same URL and metadata checks run on every read.
+    private async Task SaveCache(string file, byte[] body, CancellationToken token)
+    {
+        string temp = file + "." + Path.GetRandomFileName();
+        try
+        {
+            if (OperatingSystem.IsLinux())
+                Directory.CreateDirectory(cacheDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            else
+                Directory.CreateDirectory(cacheDir);
+            await File.WriteAllBytesAsync(temp, body, token);
+            if (OperatingSystem.IsLinux()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(temp, file, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        finally
+        {
+            try { File.Delete(temp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static string Field(JsonObject obj, string key) =>
+        obj[key] is JsonValue v && v.TryGetValue<string>(out var text) ? text : "";
+
+    private static long Number(JsonObject obj, string key) =>
+        obj[key] is JsonValue v && v.TryGetValue<long>(out var number) ? number : 0;
+
+    private static bool Allowed(string url, bool image)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            uri.UserInfo.Length != 0 || !uri.IsDefaultPort || !url.StartsWith($"https://{uri.Host}/", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return image ? uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase) : uri.Host == "music.apple.com";
+    }
+
+    private static JsonArray Parse(byte[] body, bool search)
+    {
+        if (body.Length > MaxBytes) throw new InvalidDataException(BadResponse);
+        try
+        {
+            var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+            var source = JsonNode.Parse(body, documentOptions: options) as JsonObject;
+            if (!search) source = source?["feed"] as JsonObject;
+            if (source?["results"] is not JsonArray items) throw new InvalidDataException(BadResponse);
+            var tracks = new JsonArray();
+            foreach (var song in items.Take(100).OfType<JsonObject>())
+            {
+                string title = Field(song, search ? "trackName" : "name");
+                string url = Field(song, search ? "trackViewUrl" : "url");
+                string art = Field(song, "artworkUrl100");
+                string id = search ? Number(song, "trackId").ToString(CultureInfo.InvariantCulture) : Field(song, "id");
+                if (string.IsNullOrWhiteSpace(title) || !Allowed(url, false) ||
+                    id.Length is 0 or > 24 || id[0] == '0' || !id.All(char.IsAsciiDigit)) continue;
+                tracks.Add(new JsonObject
+                {
+                    ["id"] = id,
+                    ["title"] = title,
+                    ["artist"] = Field(song, "artistName"),
+                    ["album"] = Field(song, "collectionName"),
+                    ["artwork"] = Allowed(art, true) ? art : "",
+                    ["url"] = url,
+                    ["duration"] = Math.Max(0, Number(song, "trackTimeMillis") / 1000),
+                    ["explicit"] = Field(song, "trackExplicitness") == "explicit" ||
+                                   Field(song, "contentAdvisoryRating") == "Explicit"
+                });
+            }
+            if (!search && tracks.Count == 0) throw new InvalidDataException(BadResponse);
+            return tracks;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            throw new InvalidDataException(BadResponse, e);
+        }
+    }
+}

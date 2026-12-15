@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Girlie Music
+GenericName=Music Player
+Comment=Browse Apple Music and play local Atmos tracks with NAP
+Exec=girlie-music
+Icon=girlie-music
+Terminal=false
+Categories=AudioVideo;Audio;Music;Player;
+Keywords=Music;Apple;NAP;Atmos;Spatial;Audio;
+StartupWMClass=girlie-music
