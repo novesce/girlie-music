@@ -12,9 +12,10 @@ internal static class Program
 {
     [STAThread]
     public static int Main(string[] args) => AppBuilder.Configure<MusicApp>()
-        .UsePlatformDetect().WithInterFont()
+        .UsePlatformDetect()
         .With(new FontManagerOptions
         {
+            DefaultFamilyName = "avares://girlie-music/assets/fonts#Google Sans",
             FontFallbacks = [
                 new FontFallback { FontFamily = new FontFamily("Noto Sans Thai") },
                 new FontFallback { FontFamily = new FontFamily("Noto Sans CJK JP") }
@@ -31,13 +32,14 @@ internal sealed class MusicApp : Application
         Name = "Girlie Music";
         RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new FluentTheme());
+        Resources["ContentControlThemeFontFamily"] = FontManager.Current.DefaultFontFamily;
         foreach (var (key, value) in new Dictionary<string, string>
         {
-            ["ButtonBackgroundPointerOver"] = "#44384e",
-            ["ButtonBackgroundPressed"] = "#553951",
-            ["TextControlBackgroundFocused"] = "#211b29",
+            ["ButtonBackgroundPointerOver"] = "#22ffffff",
+            ["ButtonBackgroundPressed"] = "#36ffffff",
+            ["TextControlBackgroundFocused"] = "#19181e",
             ["TextControlBorderBrushFocused"] = "#ffadd3",
-            ["TextControlBackgroundPointerOver"] = "#292230",
+            ["TextControlBackgroundPointerOver"] = "#202027",
             ["TextControlForegroundFocused"] = "#faf6ff"
         }) Resources[key] = Brush.Parse(value);
     }

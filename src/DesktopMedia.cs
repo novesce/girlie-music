@@ -64,6 +64,8 @@ internal sealed class MediaProperties
     [Property(Access = PropertyAccess.Read)] public bool CanPause;
     [Property(Access = PropertyAccess.Read)] public bool CanSeek;
     [Property(Access = PropertyAccess.Read)] public bool CanControl = true;
+    public string LoopStatus = "None";
+    public bool Shuffle;
     public double Rate = 1;
     public double Volume = 1;
 }
@@ -164,6 +166,10 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
 
     public Task SetAsync(string property, object value)
     {
+        if (property == nameof(player.Shuffle) && value is bool enabled)
+            return Send("setShuffle", enabled ? 1 : 0);
+        if (property == nameof(player.LoopStatus) && value is string mode && mode is "None" or "Playlist" or "Track")
+            return Send("setRepeat", mode == "Track" ? 2 : mode == "Playlist" ? 1 : 0);
         if (value is double v && double.IsFinite(v))
         {
             if (property == nameof(player.Volume)) return Send("volume", Math.Clamp(v, 0, 1));
@@ -196,6 +202,8 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
                 CanSeek = player.CanSeek,
                 CanGoPrevious = player.CanGoPrevious,
                 CanGoNext = player.CanGoNext,
+                Shuffle = player.Shuffle,
+                LoopStatus = player.LoopStatus,
                 Volume = player.Volume
             });
     }
@@ -292,8 +300,14 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
                 Set(ref player.Volume, Math.Clamp(level, 0, 1), nameof(player.Volume));
             Set(ref player.CanPlay, loaded, nameof(player.CanPlay));
             Set(ref player.CanPause, loaded, nameof(player.CanPause));
-            Set(ref player.CanGoPrevious, loaded, nameof(player.CanGoPrevious));
-            Set(ref player.CanGoNext, loaded, nameof(player.CanGoNext));
+            bool canSkip = loaded && state["track"]?["stationId"] == null;
+            Set(ref player.CanGoPrevious, canSkip, nameof(player.CanGoPrevious));
+            Set(ref player.CanGoNext, canSkip, nameof(player.CanGoNext));
+            Set(ref player.Shuffle, (bool?)state["shuffle"] == true, nameof(player.Shuffle));
+            Set(ref player.LoopStatus, Number(state["repeat"]) switch
+            {
+                1 => "Playlist", 2 => "Track", _ => "None"
+            }, nameof(player.LoopStatus));
             Set(ref player.CanSeek, next is { Duration: > 0 }, nameof(player.CanSeek));
         }
         if (changed != null) PropertiesChanged?.Invoke(new PropertyChanges(changed.ToArray(), []));

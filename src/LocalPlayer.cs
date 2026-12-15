@@ -21,6 +21,8 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     private string? replay;
     private bool paused, loaded;
     private double duration, volume = 0.7;
+    private (int SampleRate, int Channels) format;
+    public (int SampleRate, int Channels) Format { get { lock (gate) return format; } }
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct Event
@@ -95,6 +97,8 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
                     if (entry < 0 || started != entry || disposed) continue;
                     loaded = true;
                     duration = Read("duration");
+                    // Decoder parameters describe the source, independent of PipeWire resampling.
+                    format = ((int)Read("audio-params/samplerate"), (int)Read("audio-params/channel-count"));
                 }
             }
             if (ev.Kind != EndFile) continue;
@@ -208,6 +212,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             entry = -1;
             loaded = paused = false;
             duration = 0;
+            format = default;
             if (!disposed && handle != 0) mpv_command(handle, ["stop", null]);
         }
     }

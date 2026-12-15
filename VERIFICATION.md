@@ -24,10 +24,16 @@ Apple player adapters with simulated page and MusicKit responses.
   sign-in window, resuming the requested song, parsing shared song links,
   matching the subscription storefront while keeping the selected chart
   region, rejecting non-player origins, reconnecting after the player
-  closes, handling previews and loading library metadata.
+  closes and handling previews. Library tests cover album and playlist
+  links, tracks without catalog matches, favorite filters, pagination,
+  stale requests and sign-out. Radio tests exercise station selection,
+  cancellation, switching back to songs and ignoring track boundaries.
 - **Desktop playback** checks MPRIS transport commands, track IDs, seek
-  bounds, volume and metadata. Synthetic WAV and FLAC tracks exercise
-  pause, seek, replay, replacement, end-of-track and error recovery.
+  bounds, shuffle, repeat, volume, radio capabilities and metadata. Synthetic WAV and FLAC tracks exercise
+  source sample rate and channels, pause, seek, replay, replacement,
+  end-of-track and error recovery.
+- **Theme files** checks round trips, allowed appearance fields, validation
+  and keeping account details out of exports.
 - **Library and sharing** checks catalog responses, playlists, favorites,
   queue order, playback history and Discord activity over a test socket.
 - **Source matching** checks song IDs, Unicode file names, artist and
@@ -49,6 +55,21 @@ The Preferences and mini player views were also opened.
 
 The installed desktop process registered its MPRIS service and loaded
 Avalonia. Its process mappings contained no Qt libraries.
+
+## Library, typography and radio
+
+With an authorized session, the release player fetched the Favorite Songs
+playlist, resolved an album from a favorite song, browsed library artists,
+albums and playlists, and loaded live radio stations. A muted Apple Music 1
+test reached the playing state with no preview or fixed duration, then
+paused. These checks did not modify favorites. Separate desktop fixtures
+exercised the album grid, track list and back navigation without copying
+account data into the repository.
+
+At 980 × 698 and 1440 × 804, check the expanded and collapsed navigation,
+search, Discover, Radio, Downloads and the mini player. An isolated font
+check resolved English, French and Thai to the bundled Google Sans and
+Japanese, Chinese and Korean to Noto Sans CJK JP on the test system.
 
 ## Live subscription playback
 

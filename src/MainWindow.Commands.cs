@@ -69,6 +69,7 @@ internal sealed partial class MainWindow
             case "commands": Palette(); break;
             case "settings": Navigate("Preferences"); break;
             case "toggle": Toggle(); break;
+            case "details": AudioDetails(); break;
             case "next": Advance(); break;
             case "previous": Advance(true); break;
             case "forward": Seek(position + 10); break;
@@ -97,9 +98,15 @@ internal sealed partial class MainWindow
                 UpdatePlayback();
                 Toast(new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat]);
                 break;
+            case "backPage": Travel(true); break;
+            case "nextPage": Travel(false); break;
+            case "albums": Navigate("Apple Music", new AppleView("albums")); break;
+            case "artists": Navigate("Apple Music", new AppleView("artists")); break;
+            case "appleLists": Navigate("Apple Music", new AppleView("playlists")); break;
             case "web": Navigate("Apple Music"); break;
             case "home": Navigate("Discover"); break;
             case "favorites": Navigate("Favorites"); break;
+            case "appleFavorites": Navigate("Apple Favorites"); break;
             case "history": Navigate("History"); break;
             case "chart": Navigate("Top 50"); break;
             case "radio": Navigate("Radio"); break;

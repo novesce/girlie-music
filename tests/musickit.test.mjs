@@ -16,7 +16,10 @@ function fixture(origin = 'https://music.apple.com') {
             assert.equal(path, '/v1/me/storefront');
             return { data: { data: [{id: 'us'}] } };
         } },
-        async setQueue({ song }) { calls.push('queue ' + song); },
+        async setQueue(queue) {
+            assert.equal(Object.keys(queue).length, 1);
+            calls.push(queue.station ? 'station ' + queue.station : 'queue ' + queue.song);
+        },
         async play() { calls.push('play'); this.isPlaying = true; },
         async pause() { calls.push('pause'); this.isPlaying = false; }
     };
@@ -51,6 +54,72 @@ test('guest playback needs explicit preview permission', async () => {
     api.read(1, '12', true);
     await setImmediate();
     assert.deepEqual(calls, ['queue 12', 'play']);
+});
+
+test('live radio waits for sign-in even with previews enabled and resumes on the correct storefront', async () => {
+    const { api, kit, calls } = fixture();
+    assert.equal(api.read(1, '', true, 'ra.123').phase, 'guest');
+    kit.isAuthorized = true;
+    kit.storefrontId = 'th';
+    api.read(2, '', true, 'ra.123');
+    await setImmediate();
+    assert.equal(api.read(2, '', true, 'ra.123').phase, 'storefront');
+    assert.deepEqual(calls, []);
+    const home = fixture();
+    home.kit.isAuthorized = true;
+    home.api.read(2, '', false, 'ra.123');
+    await setImmediate();
+    assert.equal(home.api.read(2, '', false, 'ra.123').phase, 'started');
+    assert.deepEqual(home.calls, ['station ra.123', 'play']);
+});
+
+test('live radio and songs use distinct queues and polling never restarts the station', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    api.read(1, '123', false);
+    await setImmediate();
+    api.read(2, '', false, 'ra.123');
+    await setImmediate();
+    kit.nowPlayingItem = { id: '456' };
+    assert.equal(api.read(2, '', false, 'ra.123').phase, 'started');
+    kit.nowPlayingItem = { id: '789' };
+    assert.equal(api.read(2, '', false).phase, 'started');
+    api.read(3, '789', false);
+    await setImmediate();
+    assert.deepEqual(calls, ['queue 123', 'play', 'pause', 'station ra.123', 'play', 'pause', 'queue 789', 'play']);
+});
+
+test('reject malformed or ambiguous station IDs before contacting the player', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    let serial = 0;
+    for (const station of ['1', 'ra.', 'ra.0', 'ra.012', 'ra.123/', 'ra.123456789012345678901', 'ra.123\n', ['ra.123']])
+        assert.equal(api.read(++serial, '', false, station).phase, 'failed');
+    assert.equal(api.read(++serial, '123', false, 'ra.123').phase, 'failed');
+    assert.equal(api.read(++serial, 'ra.123', false).phase, 'failed');
+    await setImmediate();
+    assert.deepEqual(calls, []);
+});
+
+test('canceling a station prevents a stale start even when a song replaces it mid-load', async () => {
+    for (const action of ['song', 'cancel', 'logout']) {
+        const { api, kit, calls } = fixture();
+        const loading = Promise.withResolvers();
+        kit.isAuthorized = true;
+        const setQueue = kit.setQueue;
+        kit.setQueue = async queue => {
+            await setQueue(queue);
+            if (queue.station) await loading.promise;
+        };
+        api.read(1, '', true, 'ra.123');
+        await setImmediate();
+        if (action === 'song') api.read(2, '34', false);
+        else if (action === 'cancel') api.cancel();
+        else kit.isAuthorized = false;
+        loading.resolve();
+        await setImmediate();
+        assert.deepEqual(calls, action === 'song' ? ['station ra.123', 'queue 34', 'play'] : ['station ra.123']);
+    }
 });
 
 test('a superseded selection, pause or lost authorization prevents a stale start', async () => {

@@ -22,7 +22,7 @@ internal sealed partial class MainWindow
     {
         var songs = page switch
         {
-            "Apple Music" => library.Where(x => new[] { "artist", "album", "title" }.Any(k =>
+            "Apple Music" or "Apple Favorites" => Collection.Songs.Where(x => new[] { "artist", "album", "title" }.Any(k =>
                 TextOf(x, k).Contains(libraryFilter, StringComparison.OrdinalIgnoreCase))).ToList(),
             "Favorites" => Items(db["favorites"]),
             "History" => Items(db["history"]),
@@ -39,7 +39,7 @@ internal sealed partial class MainWindow
             _ => songs
         };
     }
-    private List<JsonObject> Playable() => Songs().Where(s => TextOf(s, "id").Length > 0).ToList();
+    private List<JsonObject> Playable() => IsCloudPage && appleView.Kind != "songs" ? [] : Songs().Where(s => TextOf(s, "id").Length > 0).ToList();
     private bool Liked(JsonObject song) => db["favorites"] is JsonArray favs &&
         favs.Any(x => TextOf(x, "id") == TextOf(song, "id"));
     private void Watch(Control c, Action update)
@@ -50,7 +50,14 @@ internal sealed partial class MainWindow
     private Button Heart(JsonObject song)
     {
         var b = Btn("", () => Send("star", new { track = song }), "heart", hint: "Favorite");
-        Watch(b, () => b.Content = Icon("heart", 18, Liked(song) ? Accent : "#bcb0c8"));
+        Watch(b, () =>
+        {
+            bool liked = Liked(song);
+            b.Content = Icon("heart", 18, liked ? Accent : "#bcb0c8");
+            var tip = liked ? "Remove from Girlie favorites" : "Add to Girlie favorites";
+            ToolTip.SetTip(b, tip);
+            AutomationProperties.SetName(b, tip + " · " + TextOf(song, "title"));
+        });
         return b;
     }
     private Button DownloadButton(JsonObject song)
@@ -81,12 +88,15 @@ internal sealed partial class MainWindow
         {
             var b = Btn(label, () => { CloseDialog(); action(); }, glyph);
             b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Left;
-            b.CornerRadius = new(10); menu.Children.Add(b);
+            b.CornerRadius = new(3); menu.Children.Add(b);
         }
         Add("Play next", "next", () => Send("playNext", new { track = song }));
         Add("Add to queue", "queue", () => Send("enqueue", new { track = song }));
         Add("Add to playlist", "plus", () => PickPlaylist(song));
         Add(DownloadGlyph(song) == "check" ? "Play saved copy" : "Download FLAC", DownloadGlyph(song), () => RequestTrackDownload(song));
+        if (AppleView.AlbumId(song) is { Length: > 0 } albumId)
+            Add("View album", "music", () => Navigate("Apple Music", new AppleView("catalog-albums", albumId,
+                TextOf(song, "album", "Album"), TextOf(song, "artwork"), TextOf(song, "artist"))));
         Add("Copy catalog ID", "link", () => Copy(TextOf(song, "id")));
         if (MusicSurface.IsMusic(url))
         {
@@ -94,7 +104,7 @@ internal sealed partial class MainWindow
             Add("Open in Apple Music", "music", () => OpenApple(url));
         }
         Add("More by this artist", "search", () => { search.Text = TextOf(song, "artist"); Search(search.Text); });
-        Dialog(menu, 390);
+        Dialog(new ScrollViewer { Content = menu }, 410);
     }
     private async void Copy(string text)
     {
@@ -163,13 +173,13 @@ internal sealed partial class MainWindow
         {
             if (queue) PlayQueued(index);
             else if (TextOf(current, "id") == id && !isLocal && duration > 0) Toggle();
-            else if (page == "Apple Music") { var matches = Playable(); PlayFrom(matches, matches.IndexOf(song)); }
+            else if (IsCloudPage) { var matches = Playable(); PlayFrom(matches, matches.IndexOf(song)); }
             else PlayFrom(list, index);
         }
         var row = Btn("", Play);
         row.Content = line; row.Height = compact ? 50 : 64;
         row.HorizontalAlignment = row.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        row.CornerRadius = new(11); row.Padding = new(8, 0);
+        row.CornerRadius = new(3); row.Padding = new(8, 0);
         row.IsEnabled = id.Length > 0;
         AutomationProperties.SetName(row, TextOf(song, "title") + " · " + TextOf(song, "artist"));
         row.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Right) SongMenu(song); };
@@ -178,7 +188,7 @@ internal sealed partial class MainWindow
             bool active = id != "" && id == TextOf(current, "id");
             number.Text = active && playing ? "▮▮" : $"{index + 1:D2}";
             name.Foreground = Ink(active ? Accent : "#f9f4ff"); number.Foreground = Ink(active ? Accent : "#a798b3");
-            row.Background = active ? Ink("#33202f") : Brushes.Transparent;
+            row.Background = active ? Ink("#13ffffff") : Brushes.Transparent;
         });
         return row;
     }
@@ -200,54 +210,16 @@ internal sealed partial class MainWindow
     {
         var detail = Txt(explanation, 14, "#c5b9ce");
         detail.TextWrapping = TextWrapping.Wrap; detail.TextAlignment = TextAlignment.Center;
-        var box = Col(14, Icon("music", 39, Accent), Txt(title, 22, bold: true), detail, Btn(label, action, primary: true));
+        var box = Col(14, Icon("music", 39, Accent), DisplayText(title, 30), detail, Btn(label, action, primary: true));
         box.HorizontalAlignment = HorizontalAlignment.Center; box.VerticalAlignment = VerticalAlignment.Center; box.MaxWidth = 470;
         foreach (var item in box.Children) item.HorizontalAlignment = HorizontalAlignment.Center;
         return box;
     }
-    private Control RadioPage() => Empty("Apple Music Radio", "Choose a station in Girlie’s Apple Music window. You can control playback here.",
-        "Show stations", () => Run(apple.Show()));
-    private Control CloudPage()
-    {
-        var title = Col(4, Txt("APPLE MUSIC", 11, Accent, true), Txt("Your library", 29, bold: true));
-        var accountButton = Btn("Account", () => Run(apple.Show()), "user");
-        var heading = Line("*,Auto", title, accountButton); accountButton.IsVisible = authorized;
-        if (!authorized)
-        {
-            bool busy = apple.Checking || apple.SigningIn || login;
-            var intro = apple.SessionError != "" ? "Apple Music is unavailable" : apple.SigningIn ? "Sign in with Apple" :
-                busy ? "Connecting to Apple Music…" : "Connect Apple Music";
-            var detail = apple.SessionError != "" ? apple.SessionError : busy ?
-                "Use the Apple Music window to finish signing in. Your library will appear here." : "Sign in with your Apple Account to play your library in Girlie Music.";
-            return Rows("Auto,*", heading, Empty(intro, detail, apple.SessionError != "" ? "Try again" : busy ? "Show sign-in window" : "Sign in", SignIn));
-        }
-        if (library.Count == 0) return Rows("Auto,*", heading, Empty(fetching ? "Loading songs…" : cloudError != "" ? "Couldn’t load songs" : "No songs yet",
-            cloudError != "" ? cloudError : fetching ? "Checking your Apple Music library." : "Your saved Apple Music songs will appear here.",
-            "Refresh library", () => FetchLibrary()));
-        var filter = Input("Filter loaded songs"); filter.Text = libraryFilter;
-        var count = Txt("", 13, "#bfb2ca"); var list = new Border();
-        void Update()
-        {
-            libraryFilter = filter.Text?.Trim() ?? "";
-            var songs = Songs();
-            count.Text = $"{songs.Count} of {library.Count} songs";
-            list.Child = songs.Count == 0 ? Empty("No matches", "Try a different title, artist or album.", "Clear filter", filter.Clear) : TrackList(songs);
-        }
-        filter.TextChanged += (_, _) => Update(); Update();
-        filter.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; PlayFrom(Playable(), 0); } };
-        var actions = Line("*,Auto,Auto,Auto", filter, count, Btn("", () => FetchLibrary(), "reload", hint: "Refresh library"),
-            Btn("Play all", () => PlayFrom(Playable(), 0), "play", true));
-        var more = Line("*,Auto", Txt(fetching ? "Loading songs…" : cloudError, 13, "#eab3cc"),
-            Btn(cloudError != "" ? "Retry" : "Load more songs", () => FetchLibrary(true), "down"));
-        more.IsVisible = libraryMore || fetching || cloudError != "";
-        var result = Rows("Auto,Auto,*,Auto", heading, actions, list, more); result.RowSpacing = 12; return result;
-    }
-
     private Control ExplorePage()
     {
         var songs = Songs();
         if (page == "Discover" && songs.Count > 0) return Discover(songs);
-        var title = page switch { "Search" => "Results for “" + query + "”", "Playlist" => TextOf(Playlist, "name", "Playlist"), _ => page };
+        var title = page switch { "Favorites" => "Girlie favorites", "Search" => "Results for “" + query + "”", "Playlist" => TextOf(Playlist, "name", "Playlist"), _ => page };
         var actions = Row(4);
         void Add(string text, Action action, string glyph = "", bool primary = false) => actions.Children.Add(Btn(text, action, glyph, primary));
         if (page == "Top 50") Add("", () => FetchCharts(true), "reload");
@@ -264,7 +236,7 @@ internal sealed partial class MainWindow
                 Add(new[] { "Original", "Title", "Artist", "Plays" }[sortMode], () => { sortMode = (sortMode + 1) % (page == "History" ? 4 : 3); RefreshPage(); }, "down");
             Add(page == "Queue" ? "Play next" : "Play all", () => { if (page == "Queue") PlayQueued(0); else PlayFrom(songs, 0); }, "play", true);
         }
-        var head = Col(12, Line("*,Auto", Txt(title, 28, bold: true), actions));
+        var head = Col(12, Line("*,Auto", DisplayText(page == "Playlist" || page == "Search" ? title : title.ToLowerInvariant(), 44), actions));
         if (page == "History" && songs.Count > 0) head.Children.Add(Txt($"{Num(db["stats"], "plays")} plays    ·    {Num(db["stats"], "uniqueTracks")} songs    ·    Top artist    {TextOf(db["stats"], "topArtist")}", 14, Accent));
         head.Margin = new(0, 0, 0, 16);
         if (songs.Count > 0) return Rows("Auto,*", head, TrackList(songs));
@@ -272,7 +244,7 @@ internal sealed partial class MainWindow
         var msg = page switch
         {
             "History" => "Songs you play will appear here.",
-            "Favorites" => "Tap a heart to save a song.",
+            "Favorites" => "Tap a heart to save a song on this device.",
             "Queue" => "Choose Play next or Add to queue from a song menu.",
             "Playlist" => "Add songs using the song menu.",
             "Search" => searching ? "Searching…" : searchError != "" ? searchError : "Try a different artist or song.",
@@ -280,79 +252,5 @@ internal sealed partial class MainWindow
         };
         return Rows("Auto,*", head, Empty(chart || isSearch ? "Apple Music" : "No songs yet", msg,
             chart || isSearch ? "Try again" : "Discover music", () => { if (chart) FetchCharts(true); else if (isSearch) Search(query); else Navigate("Discover"); }));
-    }
-    private int rank;
-    private Control Discover(List<JsonObject> songs)
-    {
-        var hero = new Border { IsVisible = Flag(prefs, "showHero", true) };
-        int n = Math.Min(5, songs.Count);
-        void Feature(int at)
-        {
-            rank = (at + n) % n; var track = songs[rank];
-            var status = Txt($"{Markets.GetValueOrDefault(Market, Market).ToUpperInvariant()}    /    #{rank + 1:D2}", 11, "#ffd2e7", true);
-            status.LetterSpacing = 1.4;
-            var title = Txt(TextOf(track, "title"), 35, bold: true);
-            title.MaxLines = 2; title.TextWrapping = TextWrapping.Wrap;
-            var playTrack = Btn("Play now", () => PlayFrom(songs, rank), "play", true);
-            var buttons = Row(9, playTrack, Heart(track), DownloadButton(track), More(track));
-            var details = Col(8, Row(8, Icon("chart", 15, "#ffc1de"), status), title, Txt(TextOf(track, "artist"), 17, "#efdaeb"), new Border { Height = 5 }, buttons);
-            var art = Cover(TextOf(track, "artwork"), 190);
-            art.RenderTransform = new RotateTransform(-7);
-            art.HorizontalAlignment = HorizontalAlignment.Left; art.Margin = new(0, 0, 68, 0);
-            var vinyl = new Grid { Width = 268, Height = 212 };
-            for (int i = 0; i < 12; i++)
-            {
-                var ring = new Border
-                {
-                    Width = 196 - i * 8,
-                    Height = 196 - i * 8,
-                    CornerRadius = new(100),
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Margin = new(0, 0, i * 4, 0),
-                    BorderThickness = new(1),
-                    BorderBrush = Ink("#563948"),
-                    Background = Ink(i == 11 ? "#ce8cae" : "#251b29")
-                };
-                vinyl.Children.Add(ring);
-            }
-            vinyl.Children.Add(art);
-            var arrows = Row(3, Btn("", () => Feature(rank - 1), "left", hint: "Previous feature"), Btn("", () => Feature(rank + 1), "right", hint: "Next feature"));
-            arrows.Background = Ink("#bb321d34"); arrows.HorizontalAlignment = HorizontalAlignment.Right; arrows.VerticalAlignment = VerticalAlignment.Bottom;
-            vinyl.Children.Add(arrows);
-            var panel = Card(Line("*,Auto", details, vinyl), padding: 24);
-            panel.Background = PageGradient("#43213e", "#995b91"); panel.CornerRadius = new(23); hero.Child = panel;
-        }
-        if (hero.IsVisible) Feature(rank);
-        var stack = Col(17, hero, Line("*,Auto", Txt("In heavy rotation", 23, bold: true), Btn("See top 50", () => Navigate("Top 50"), "chart")));
-        if (songs.Count > 1)
-        {
-            var cards = new Grid { ColumnSpacing = 16 };
-            int count = Math.Min(songs.Count - 1, Bounds.Width / scale > 1120 ? 5 : 4);
-            cards.ColumnDefinitions = new ColumnDefinitions(string.Join(",", Enumerable.Repeat("*", count)));
-            for (int i = 0; i < count; i++)
-            {
-                int index = i + 1; var song = songs[index];
-                var art = Cover(TextOf(song, "artwork"), 155); art.Width = double.NaN;
-                art.SizeChanged += (_, e) => { if (Math.Abs(art.Height - e.NewSize.Width) > 1) art.Height = e.NewSize.Width; };
-                var info = Col(3, Txt(TextOf(song, "title"), 14, bold: true), Txt(TextOf(song, "artist"), 13, "#b8aec4"));
-                var card = Col(10, art, Line("*,Auto", info, DownloadButton(song)));
-                art.Cursor = info.Cursor = Hand;
-                void Tap(object? sender, PointerPressedEventArgs e)
-                {
-                    if (e.GetCurrentPoint(card).Properties.IsRightButtonPressed) SongMenu(song); else PlayFrom(songs, index);
-                }
-                art.PointerPressed += Tap; info.PointerPressed += Tap;
-                Grid.SetColumn(card, i); cards.Children.Add(card);
-            }
-            stack.Children.Add(cards);
-            if (songs.Count > count + 1)
-            {
-                stack.Children.Add(Txt("More to explore", 23, bold: true));
-                var rows = Col(2);
-                for (int i = count + 1; i < Math.Min(16, songs.Count); i++) rows.Children.Add(SongRow(songs[i], i, songs));
-                stack.Children.Add(rows);
-            }
-        }
-        return new ScrollViewer { Content = stack, Padding = new(0, 0, 10, 18) };
     }
 }

@@ -61,23 +61,36 @@ internal sealed partial class MainWindow
         LetterSpacing = size > 23 ? -0.7 : 0,
         VerticalAlignment = VerticalAlignment.Center
     };
-    private Border Card(Control content, string color = "#241e2d", double padding = 18) => new()
+    private TextBlock DisplayText(string text, double size, string color = "#faf9fb")
+    {
+        var label = Txt(text, size, color);
+        label.FontWeight = FontWeight.Light;
+        label.LetterSpacing = -size * .02;
+        return label;
+    }
+    private TextBlock Caption(string text, string color = "#aaa5af")
+    {
+        var label = Txt(text.ToUpperInvariant(), 11, color, true);
+        label.LetterSpacing = 1.65;
+        return label;
+    }
+    private Border Card(Control content, string color = "#19181e", double padding = 18) => new()
     {
         Background = Ink(color),
-        CornerRadius = new(17),
+        CornerRadius = new(4),
         Padding = new(padding),
         Child = content
     };
     private TextBox Input(string placeholder) => new()
     {
         Watermark = placeholder,
-        CornerRadius = new(12),
+        CornerRadius = new(4),
         MinHeight = 42,
         Padding = new(13, 8),
         VerticalContentAlignment = VerticalAlignment.Center,
-        Background = Ink("#221d2b"),
+        Background = Ink("#19181e"),
         BorderThickness = new(1),
-        BorderBrush = Ink("#393041"),
+        BorderBrush = Ink("#37353d"),
         Foreground = Ink("#fcf8ff")
     };
     private readonly Dictionary<string, Geometry> shapes = [];
@@ -90,7 +103,7 @@ internal sealed partial class MainWindow
         {
             Data = shape,
             Stroke = ink,
-            StrokeThickness = 1.9,
+            StrokeThickness = 1.7,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round,
             Fill = glyph is "play" or "pause" or "next" or "previous" or "sparkle" ? ink : null
@@ -113,7 +126,7 @@ internal sealed partial class MainWindow
         var button = new Button
         {
             Content = content,
-            CornerRadius = new(20),
+            CornerRadius = new(4),
             Height = 39,
             Padding = text == "" ? new(8) : new(15, 6),
             MinWidth = 37,
@@ -145,10 +158,10 @@ internal sealed partial class MainWindow
         Margin = new(16, 16, 16, 115),
         MaxWidth = 660,
         Padding = new(20, 12),
-        Background = Ink("#50384f"),
-        BorderBrush = Ink("#775373"),
+        Background = Ink("#f527252d"),
+        BorderBrush = Ink("#514d5a"),
         BorderThickness = new(1),
-        CornerRadius = new(16)
+        CornerRadius = new(5)
     };
     private readonly DispatcherTimer fade = new() { Interval = TimeSpan.FromSeconds(5) };
     private void Toast(string message)
@@ -163,13 +176,13 @@ internal sealed partial class MainWindow
     {
         if (mini) Mini();
         CloseDialog();
-        var card = Card(body, "#221d2b", 21);
+        var card = Card(body, "#fa1b1a20", 24);
         card.Width = width;
         card.MaxHeight = Math.Max(440, Bounds.Height / scale - 40);
         card.HorizontalAlignment = HorizontalAlignment.Center;
         card.VerticalAlignment = VerticalAlignment.Center;
-        card.BorderThickness = new(1); card.BorderBrush = Ink("#54435b");
-        card.CornerRadius = new(22);
+        card.BorderThickness = new(1); card.BorderBrush = Ink("#46434c");
+        card.CornerRadius = new(6);
         overlay.Children.Add(card); overlay.IsVisible = true;
         frame.IsEnabled = false;
         SetFocus(body);
@@ -204,14 +217,14 @@ internal sealed partial class MainWindow
         }
         catch (Exception) { return null; }
     }
-    private Control Cover(string url, double size)
+    private Border Cover(string url, double size, bool panorama = false)
     {
-        var box = Card(Icon("music", Math.Min(size / 2, 32), "#e4acd5"), "#392b43", 0);
+        var box = Card(Icon("music", Math.Min(size / 2, 32), Accent), "#28252d", 0);
         box.Width = box.Height = size;
-        box.CornerRadius = new(size < 70 ? 8 : 14); box.ClipToBounds = true;
+        box.CornerRadius = new(1); box.ClipToBounds = true;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             !uri.IsDefaultPort || uri.UserInfo.Length > 0 || !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) return box;
-        var resolution = size < 80 ? 120 : size > 180 ? 500 : 320;
+        var resolution = size < 80 ? 120 : size > 500 ? 1200 : size > 180 ? 500 : 320;
         string key = Regex.Replace(url, @"/\d+x\d+bb\.", $"/{resolution}x{resolution}bb.");
         box.AttachedToVisualTree += async (_, _) =>
         {
@@ -222,7 +235,12 @@ internal sealed partial class MainWindow
             }
             if (await task is { } bitmap)
             {
-                box.Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+                box.Background = new ImageBrush(bitmap)
+                {
+                    Stretch = Stretch.UniformToFill,
+                    AlignmentY = panorama ? AlignmentY.Top : AlignmentY.Center,
+                    SourceRect = panorama ? new RelativeRect(0, .08, 1, .92, RelativeUnit.Relative) : RelativeRect.Fill
+                };
                 box.Child = null;
             }
             else if (covers.GetValueOrDefault(key) == task) covers.Remove(key);

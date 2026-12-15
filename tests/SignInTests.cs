@@ -36,6 +36,7 @@ internal static class SignInTests
         public readonly List<bool> Modes = [];
         public bool Authorized, Dialog, Playing, Visible;
         public int Starts, SignIns;
+        public string LastLibrary = "";
         public readonly List<string> Pages = [];
         public event Action? DocumentChanged;
 
@@ -58,7 +59,11 @@ internal static class SignInTests
 
         public Task<JsonNode?> Evaluate(string script, bool isolated)
         {
-            if (script.StartsWith("// SPDX")) return Value(true);
+            if (script.StartsWith("// SPDX"))
+            {
+                if (script.Contains("girlieLibraryRequest")) LastLibrary = script;
+                return Value(true);
+            }
             if (isolated && script.StartsWith("globalThis.girlie?.read("))
             {
                 if (script.EndsWith(",true)")) { SignIns++; Dialog = true; }
@@ -76,6 +81,11 @@ internal static class SignInTests
             {
                 var args = JsonNode.Parse("[" + script.Split('(')[1][..^1] + "]")!.AsArray();
                 var phase = "idle";
+                if (args.Count == 4 && (string?)args[3] == "ra.123")
+                {
+                    phase = "started";
+                    Playing = true;
+                }
                 if ((string?)args[1] == "123")
                 {
                     if (!Authorized && (bool?)args[2] != true) phase = "guest";
@@ -149,6 +159,11 @@ internal static class SignInTests
         var result = await songs.Task.WaitAsync(timeout);
         Check(result["songs"] is JsonArray && issues.Count == 0, "authorized library request");
 
+        Check(page.LastLibrary.EndsWith("(0,false,\"songs\",\"\")"), "default library scope");
+        songs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await player.Library(50, true, "albums");
+        await songs.Task.WaitAsync(timeout);
+        Check(page.LastLibrary.EndsWith("(50,true,\"albums\",\"\")"), "paged favorite albums");
         var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         player.Issue += _ => disconnected.TrySetResult();
@@ -164,5 +179,16 @@ internal static class SignInTests
         Check(page.Interactive && page.Visible, "explicit radio window");
         await player.PlayTrack(new() { ["id"] = "123" });
         Check(!page.Interactive && !page.Visible, "return to background for a catalog song");
+        await player.Pause();
+        var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.Changed += () => { if (player.Playing && player.IsStation) live.TrySetResult(); };
+        await player.PlayStation(new() { ["id"] = "ra.123", ["title"] = "Station" });
+        await live.Task.WaitAsync(timeout);
+        Check(!page.Interactive && player.Duration == 0 && player.Track["id"] == null &&
+            (string?)player.Track["title"] == "Station", "radio remains live across a song update");
+        await player.Pause();
+        Check(!player.Playing && player.IsStation, "radio pause");
+        await player.Stop();
+        Check(!player.IsStation, "radio stop");
     }
 }

@@ -40,6 +40,24 @@ internal static class CatalogLink
         return CatalogTarget.Song;
     }
 
+    public static AppleView? Collection(string input)
+    {
+        if (!MusicSurface.IsMusic(input) || input.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == '\\'))
+            return null;
+        var path = new Uri(input).AbsolutePath.TrimEnd('/').Split('/');
+        int kind = path.Length > 1 && path[1].Length == 2 && path[1].All(char.IsAsciiLetter) ? 2 : 1;
+        if (path.Length - kind is not (2 or 3) || path[kind + 1].Length == 0) return null;
+        var id = path[^1];
+        return path[kind] switch
+        {
+            "album" when ValidId(id) => new("catalog-albums", id, "Album"),
+            "artist" when ValidId(id) => new("catalog-artists", id, "Artist"),
+            "playlist" when id.Length is > 3 and <= 128 && id.StartsWith("pl.", StringComparison.Ordinal) &&
+                id.Skip(3).All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') => new("catalog-playlists", id, "Playlist"),
+            _ => null
+        };
+    }
+
     // Use the player's metadata for previously unseen songs. Keep tracking
     // parameters and fragments from a pasted URL out of history and presence.
     public static JsonObject Track(string id, IEnumerable<JsonObject> known)

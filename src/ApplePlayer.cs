@@ -58,6 +58,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
     public string AccountStatus { get; private set; } = "unknown";
     public string SessionError { get; private set; } = "";
     public JsonObject Track { get; private set; } = new();
+    public bool IsStation => Track["stationId"] != null;
     public double Volume
     {
         get => volume;
@@ -199,19 +200,45 @@ internal sealed class ApplePlayer : IAsyncDisposable
         catch (Exception) { Fail("Couldn’t show the Apple Music window. Try again."); }
     }
 
-    public async Task PlayTrack(JsonObject song)
+    private static bool CatalogNumber(string id) =>
+        id.Length is >= 1 and <= 20 && id[0] != '0' && id.All(char.IsAsciiDigit);
+
+    public Task PlayTrack(JsonObject song)
     {
-        var id = song["id"]?.ToString() ?? "";
-        if (id.Length is < 1 or > 20 || id[0] == '0' || !id.All(char.IsAsciiDigit))
+        if (!CatalogNumber(song["id"]?.ToString() ?? "") || song["stationId"] != null)
         {
             Issue?.Invoke("Choose a song from Apple Music with a catalog ID.");
-            return;
+            return Task.CompletedTask;
         }
+        return Play(song);
+    }
+
+    public Task PlayStation(JsonObject station)
+    {
+        var id = Text(station["id"]);
+        if (!id.StartsWith("ra.", StringComparison.Ordinal) || !CatalogNumber(id[3..]))
+        {
+            Issue?.Invoke("Choose a live station from Apple Music Radio.");
+            return Task.CompletedTask;
+        }
+        // Keep the station distinct from the catalog songs airing on it.
+        return Play(new()
+        {
+            ["stationId"] = id,
+            ["title"] = Text(station["title"]),
+            ["artist"] = Text(station["artist"]),
+            ["artwork"] = Text(station["artwork"]),
+            ["url"] = Text(station["url"])
+        });
+    }
+
+    private async Task Play(JsonObject selection)
+    {
         serial++;
         loginWindow = requestedLogin = false;
         changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
         Position = Duration = 0;
-        Track = song;
+        Track = selection;
         pending = true;
         playBy = Now + 30000;
         Publish();
@@ -219,7 +246,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Wake();
     }
 
-    public async Task Library(int offset)
+    public async Task Library(int offset, bool favorites = false, string category = "songs", string id = "")
     {
         if (!Authorized || !attached || offset < 0)
         {
@@ -231,7 +258,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
         fetching = false;
         try
         {
-            var ok = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) + ")");
+            var ok = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) +
+                "," + Bool(favorites) + "," + JsonSerializer.Serialize(category) + "," + JsonSerializer.Serialize(id) + ")");
             if (request != librarySerial) return;
             if ((bool?)ok == true && Authorized && attached)
             {
@@ -290,11 +318,12 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Publish();
     }
     public Task Toggle() => pending || (Playing && surface.IsOpen) ? Pause() :
+        IsStation ? Play(Track) :
         attached && surface.IsOpen && Duration > 0 && (!Preview || AllowPreviews)
             ? Control("toggle") : PlayTrack(Track);
-    public Task Next() => Control("next");
-    public Task Previous() => Control("previous");
-    public Task Seek(double seconds) => double.IsFinite(seconds) ? Control("seek", Math.Max(0, seconds)) : Task.CompletedTask;
+    public Task Next() => IsStation ? Task.CompletedTask : Control("next");
+    public Task Previous() => IsStation ? Task.CompletedTask : Control("previous");
+    public Task Seek(double seconds) => !IsStation && double.IsFinite(seconds) ? Control("seek", Math.Max(0, seconds)) : Task.CompletedTask;
 
     private void Fail(string message)
     {
@@ -367,9 +396,12 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (info is not JsonObject media) { attached = false; return; }
         AccountStatus = Text(media["status"]);
         if (AccountStatus == "dialog") requestedLogin = false;
-        bool ready = Authorized || AllowPreviews || (!Checking && AccountStatus == "guest");
-        var id = pending && !SigningIn && ready ? Track["id"]?.ToString() ?? "" : "";
-        var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{JsonSerializer.Serialize(id)},{Bool(AllowPreviews)})");
+        bool previews = AllowPreviews && !IsStation;
+        bool ready = Authorized || previews || (!Checking && AccountStatus == "guest");
+        bool queue = pending && !SigningIn && ready;
+        var id = queue ? Track["id"]?.ToString() ?? "" : "";
+        var station = queue && IsStation ? "," + JsonSerializer.Serialize(Text(Track["stationId"])) : "";
+        var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{JsonSerializer.Serialize(id)},{Bool(previews)}{station})");
         if (Stale() || kit is not JsonObject status) return;
         lastRead = Now;
         Authorized = (bool?)status["authorized"] == true;
@@ -447,6 +479,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 pending = false;
                 Publish();
                 Issue?.Invoke(phase == "storeError" ? "Couldn’t check your Apple Music storefront. Try again."
+                    : IsStation ? "Apple Music couldn’t start this station. Try another station or check your region."
                     : "Apple Music couldn’t start this song. Check your subscription and storefront.");
                 return;
             }
@@ -466,10 +499,18 @@ internal sealed class ApplePlayer : IAsyncDisposable
             return;
         }
         ProtectedAudio = (bool?)media["protectedAudio"] == true;
+        Playing = (bool?)media["playing"] == true;
+        // Live audio may expose a sequence of finite media elements. Their
+        // durations, titles and end events never advance the desktop queue.
+        if (IsStation)
+        {
+            Publish();
+            if ((bool?)media["blocked"] == true) Issue?.Invoke("Press Play again to continue.");
+            return;
+        }
         Preview = !ProtectedAudio && (bool?)media["preview"] == true;
         Position = (double?)media["position"] ?? 0;
         Duration = (double?)media["duration"] ?? 0;
-        Playing = (bool?)media["playing"] == true;
         if (Playing && Preview && !AllowPreviews && Track["id"] != null)
         {
             await Pause();

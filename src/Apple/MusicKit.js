@@ -29,7 +29,7 @@
         busy = true;
         try {
             while (pending) {
-                const {serial, id, previews} = pending;
+                const {serial, queue, previews} = pending;
                 pending = null;
                 const m = instance();
                 try {
@@ -50,7 +50,7 @@
                     if (serial !== last) continue;
                     if (m.isPlaying) await m.pause();
                     if (serial !== last) continue;
-                    await m.setQueue({song: id});
+                    await m.setQueue(queue);
                     if (serial !== last) continue;
                     if (!previews && !m.isAuthorized) {
                         phase = 'guest';
@@ -68,16 +68,24 @@
         } finally { busy = false; }
     }
     globalThis.girlieKit = {
-        read(serial, id, previews) {
+        read(serial, id, previews, stationId = '') {
             const m = instance();
             if (!m || typeof m.isAuthorized !== 'boolean' || typeof m.setQueue !== 'function')
                 return null;
             if (!m.isAuthorized) storefront = '';
-            if (id && serial !== last) {
+            if ((id || stationId) && serial !== last) {
+                const song = stationId === '' && typeof id === 'string' && /^[1-9][0-9]{0,19}$/.test(id);
+                const station = id === '' && typeof stationId === 'string' && /^ra\.[1-9][0-9]{0,19}$/.test(stationId);
                 last = serial;
-                phase = 'loading';
-                pending = {serial, id, previews};
-                pump();
+                if (song || station) {
+                    phase = 'loading';
+                    const queue = station ? {station: stationId} : {song: id};
+                    pending = {serial, queue, previews: song && previews === true};
+                    pump();
+                } else {
+                    pending = null;
+                    phase = 'failed';
+                }
             }
             // MediaSession titles may be translated after a storefront change.
             // Use only a numeric catalog ID to match the original selection.

@@ -17,14 +17,14 @@ internal sealed partial class MainWindow
 
     private Control PreferencesPage()
     {
-        var heading = Line("*,Auto,Auto", Txt("Preferences", 29, bold: true),
+        var heading = Line("*,Auto,Auto", DisplayText("preferences", 44),
             Btn("Profiles", ProfileDialog, "user"),
             Btn("Restore defaults", () => ConfirmPreference("Restore default preferences?",
                 "This resets appearance, playback, privacy and shortcuts. Your saved profiles and music will stay on this computer.",
                 "Reset all", ResetSettings), "reload"));
-        var general = Col(18, AppearanceSection(), PlaybackSection(), DiscordSection());
+        var general = Col(16, AppearanceSection(), PlaybackSection(), DiscordSection());
         var shortcuts = ShortcutSection();
-        var columns = new Grid { RowSpacing = 18, ColumnSpacing = 18, Children = { general, shortcuts } };
+        var columns = new Grid { RowSpacing = 16, ColumnSpacing = 16, Children = { general, shortcuts } };
         void LayoutColumns(bool split)
         {
             columns.ColumnDefinitions = new ColumnDefinitions(split ? "55*,45*" : "*");
@@ -37,17 +37,19 @@ internal sealed partial class MainWindow
         {
             if ((e.NewSize.Width >= 940) != (columns.ColumnDefinitions.Count > 1)) LayoutColumns(e.NewSize.Width >= 940);
         };
-        return new ScrollViewer { Content = Col(18, heading, columns), Padding = new Thickness(0, 0, 10, 20) };
+        return new ScrollViewer { Content = Col(20, heading, columns), Padding = new Thickness(0, 0, 12, 20) };
     }
 
-    private static Border PreferenceRule() => new() { Background = Ink("#342d3c"), Height = 1 };
+    private static Border PreferenceRule() => new() { Background = Ink("#12ffffff"), Height = 1 };
     private Border PreferenceCard(string title, string glyph, params Control[] controls)
     {
-        var heading = Row(11, Icon(glyph, 20, Accent), Txt(title, 20, bold: true));
-        var card = Card(Col(10, [heading, .. controls]), "#1c1823");
+        var heading = Row(11, Icon(glyph, 21, Accent), DisplayText(title, 26));
+        heading.Margin = new Thickness(0, 0, 0, 6);
+        var card = Card(Col(8, [heading, .. controls]), "#0effffff", 20);
         card.VerticalAlignment = VerticalAlignment.Top;
+        card.CornerRadius = new CornerRadius(4);
         card.BorderThickness = new Thickness(1);
-        card.BorderBrush = Ink("#302a39");
+        card.BorderBrush = Ink("#19ffffff");
         return card;
     }
 
@@ -64,8 +66,8 @@ internal sealed partial class MainWindow
         };
         toggle.Resources["ToggleSwitchFillOn"] = Ink(Accent);
         toggle.Resources["ToggleSwitchFillOnPointerOver"] = Ink(Accent);
-        toggle.Resources["ToggleSwitchKnobFillOn"] = Ink("#291c2b");
-        toggle.Resources["ToggleSwitchKnobFillOnPointerOver"] = Ink("#291c2b");
+        toggle.Resources["ToggleSwitchKnobFillOn"] = Ink("#151116");
+        toggle.Resources["ToggleSwitchKnobFillOnPointerOver"] = Ink("#151116");
         AutomationProperties.SetName(toggle, title);
         toggle.IsCheckedChanged += (_, _) =>
         {
@@ -82,7 +84,8 @@ internal sealed partial class MainWindow
     {
         var hex = Input("#FFADD3");
         hex.Text = TextOf(prefs, "accent", "#ffadd3").ToUpperInvariant();
-        hex.Width = 101;
+        hex.Width = 105;
+        hex.Padding = new Thickness(9, 6);
         hex.MaxLength = 7;
         AutomationProperties.SetName(hex, "Custom accent color, six hexadecimal digits");
         void Select(string value)
@@ -103,8 +106,12 @@ internal sealed partial class MainWindow
             swatch.Padding = new Thickness(0);
             swatch.HorizontalContentAlignment = HorizontalAlignment.Center;
             swatch.Background = Ink(color);
-            swatch.CornerRadius = new CornerRadius(16);
+            swatch.CornerRadius = new CornerRadius(3);
             swatch.Content = string.Equals(hex.Text, color, StringComparison.OrdinalIgnoreCase) ? Icon("check", 16, "#291d2c") : null;
+            swatch.Resources["ButtonBackgroundPointerOver"] = Ink(color);
+            swatch.Resources["ButtonBorderBrushPointerOver"] = Brushes.White;
+            swatch.BorderThickness = new Thickness(1);
+            swatch.BorderBrush = Brushes.Transparent;
             swatches.Children.Add(swatch);
         }
         var scale = new ComboBox
@@ -112,7 +119,7 @@ internal sealed partial class MainWindow
             ItemsSource = Enumerable.Range(0, 9).Select(i => $"{85 + i * 5}%").ToList(),
             SelectedIndex = Math.Clamp(((int)Num(prefs, "scalePercent", 100) - 85) / 5, 0, 8),
             Width = 122,
-            CornerRadius = new CornerRadius(9)
+            CornerRadius = new CornerRadius(3)
         };
         AutomationProperties.SetName(scale, "Interface scale");
         scale.SelectionChanged += (_, _) =>
@@ -121,21 +128,27 @@ internal sealed partial class MainWindow
             prefs["scalePercent"] = 85 + scale.SelectedIndex * 5;
             ApplySettings();
         };
-        return PreferenceCard("Appearance", "sparkle",
+        return PreferenceCard("appearance", "sparkle",
+            Line("*,Auto,Auto", Txt("Theme preset"), Btn("Import", ImportTheme, "open"),
+                Btn("Export", ExportTheme, "download")),
+            PreferenceRule(),
             Line("*,Auto,Auto", Txt("Accent color"), swatches, Row(5, hex,
                 Btn("", () => Select(hex.Text ?? ""), "check", hint: "Apply custom color"))),
             PreferenceRule(), Line("*,Auto", Txt("Interface scale"), scale),
+            PreferenceRule(), OptionRow("reduceMotion", "Reduce motion", false),
             PreferenceRule(), OptionRow("compact", "Compact song rows", false),
             PreferenceRule(), OptionRow("showHero", "Show featured banner on Discover", true),
-            PreferenceRule(), OptionRow("showSide", "Show sidebar", true, true));
+            PreferenceRule(), OptionRow("showSide", "Show sidebar", true, true),
+            PreferenceRule(), SidebarOpacityRow());
     }
 
     private Control PlaybackSection()
     {
-        return PreferenceCard("Playback", "sound",
+        return PreferenceCard("playback", "sound",
             OptionRow("autoplay", "Autoplay the next song", true),
             PreferenceRule(), OptionRow("allowPreviews", "Allow Apple Music previews", false),
             PreferenceRule(), OptionRow("rememberVolume", "Remember volume on startup", true),
+            PreferenceRule(), OptionRow("minimizeToTray", "Minimize to the system tray", false),
             PreferenceRule(), OptionRow("historyEnabled", "Save listening history on this device", true));
     }
 
@@ -186,12 +199,12 @@ internal sealed partial class MainWindow
 
     private void ConfirmPreference(string title, string detail, string ok, Action apply)
     {
-        Dialog(Col(16, Txt(title, 21, bold: true), PageNote(detail),
+        Dialog(Col(16, DisplayText(title, 25), PageNote(detail),
             Line("*,Auto,Auto", new Border(), Btn("Cancel", CloseDialog), Btn(ok, () => { CloseDialog(); apply(); }, primary: true))));
     }
 
     // A listening profile never changes account, Discord or preview settings.
-    private static readonly string[] ProfileFields = ["accent", "scalePercent", "showHero", "showSide", "compact",
+    private static readonly string[] ProfileFields = ["accent", "scalePercent", "showHero", "showSide", "sidebarOpacity", "compact", "reduceMotion",
         "autoplay", "historyEnabled", "rememberVolume", "keys"];
 
     private void ProfileDialog()
@@ -253,7 +266,7 @@ internal sealed partial class MainWindow
             }), "close", hint: "Delete profile");
             list.Children.Add(Line("*,Auto,Auto,Auto", Txt(title, bold: true), apply, overwrite, remove));
         }
-        Dialog(Col(14, Line("*,Auto", Txt("Profiles", 22, bold: true), Btn("", CloseDialog, "close", hint: "Close")),
+        Dialog(Col(14, Line("*,Auto", DisplayText("profiles", 29), Btn("", CloseDialog, "close", hint: "Close")),
             PageNote("Save appearance, playback settings and shortcuts. Account and Discord settings stay separate."),
             new ScrollViewer { MaxHeight = 240, Content = list, IsVisible = profiles.Count > 0 },
             Line("*,Auto", name, Btn("Save profile", Add, "plus", true))), 550);
@@ -281,6 +294,8 @@ internal sealed partial class MainWindow
             key.Width = 142;
             key.Height = 34;
             key.Padding = new Thickness(6, 2);
+            key.BorderThickness = new Thickness(1, 1, 1, 2);
+            key.CornerRadius = new CornerRadius(3);
             key.HorizontalContentAlignment = HorizontalAlignment.Center;
             var reset = Btn("", () => restoreKey?.Invoke(), "reload", hint: "Restore " + Label(command.Key));
             var row = Line("*,Auto,Auto", Txt(command.Name), key, reset);
@@ -289,7 +304,9 @@ internal sealed partial class MainWindow
             void Update()
             {
                 key.Content = Label(KeyFor(id));
-                key.Background = Ink("#332c3d");
+                key.Background = Ink("#10ffffff");
+                key.BorderBrush = Ink("#21ffffff");
+                key.Foreground = Ink("#eae6ed");
                 reset.IsEnabled = KeyFor(id) != command.Key;
                 labels[index] = (command.Name + " " + Label(KeyFor(id)), row);
             }
@@ -328,7 +345,8 @@ internal sealed partial class MainWindow
                 key.Focus();
                 recordShortcut = Capture;
                 key.Content = "Press keys…";
-                key.Background = Ink("#64304f");
+                key.Background = Ink("#18ffffff");
+                key.BorderBrush = key.Foreground = Ink(Accent);
             };
             key.LostFocus += (_, _) => { if (recordShortcut == Capture) Capture(null); };
             key.DetachedFromVisualTree += (_, _) => { if (recordShortcut == Capture) recordShortcut = null; };
@@ -342,7 +360,7 @@ internal sealed partial class MainWindow
         }
         Filter();
         filter.TextChanged += (_, _) => Filter();
-        return PreferenceCard("Keyboard shortcuts", "command",
+        return PreferenceCard("keyboard shortcuts", "command",
             PageNote("Click a shortcut and press the new keys. Esc cancels.", size: 13), filter, rows, empty);
     }
 }

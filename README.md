@@ -1,8 +1,8 @@
 # Girlie Music
 
 Girlie Music is an independent Apple Music desktop client for Linux. Search
-the catalog, browse your Apple Library, build playlists, control playback
-with your desktop media keys and play saved FLAC files offline.
+the catalog, browse Apple Music favorites by song, album, artist or playlist,
+tune in to live radio, build playlists and play saved FLAC files offline.
 
 The desktop interface, library, queue, downloads and MPRIS controls are
 written in C# with .NET 10 and Avalonia. For streaming, Girlie runs Apple’s
@@ -44,8 +44,10 @@ previous installed release once, launch with
 You need the .NET 10 SDK to build and the .NET 10 runtime to launch.
 If you already have the SDK in `~/.dotnet`, you can omit `dotnet-sdk`.
 The installer restores the managed dependencies through NuGet.
-For Thai or East Asian titles, install fonts that cover those scripts.
-The interface prefers Noto Sans Thai and Noto Sans CJK JP when available.
+Girlie embeds [Google Sans](assets/fonts/GoogleSans.ttf) for the interface,
+including Thai. Install system fonts for scripts outside its coverage.
+On Arch, `noto-fonts-cjk` provides Japanese, Chinese and Korean glyphs.
+No global font settings are changed.
 
 ## Play Apple Music
 
@@ -56,18 +58,39 @@ The interface prefers Noto Sans Thai and Noto Sans CJK JP when available.
    unchanged. After sign-in, Girlie closes the Apple window and reopens
    your session in the background. If a session expires, Girlie prompts
    you inside the app. Click **Sign in** to open Apple’s form.
-2. Open **Apple Library** with **Ctrl+1** to check your account and load
-   songs in batches of 50. Songs without a matching Apple Music catalog
-   ID cannot be queued from the library.
-3. Pick a song in **Discover**, **Top 50**, **Apple Library** or search
-   with **Ctrl+K**. You can also paste an Apple Music song link, including
-   an album link with a song ID in `?i=`, and press Enter. Girlie plays
-   the song directly and keeps your queued songs.
+2. Open **Library** with **Ctrl+1**. Browse songs, albums, artists and
+   playlists. Choose an artist to see their albums in your library.
+   Open an album or playlist to play its tracks.
+3. Open **Apple Favorites** with **Ctrl+8** or launch with
+   `girlie-music --favorites`. Switch tabs to see songs, albums, artists or
+   playlists. **From favorite songs** groups the loaded songs by album or
+   artist, even if you never starred those albums or artists separately.
+4. Press **Ctrl+6** for **Radio**. Pick a station to listen inside Girlie.
+   The public directory appears while the regional lineup loads. Live
+   stations have play and pause controls. Seeking and skipping are
+   unavailable during live radio.
 
-Normal playback, media keys and track changes stay in Girlie. **Apple Library
-→ Account**, **Radio**, **Open in Apple Music** and links to whole albums or
-playlists open a visible Apple window. Switching to that window stops the
-current stream. Choose another song in Girlie to return to windowless playback.
+Apple Favorites reads Apple's Favorite Songs playlist. If that playlist
+is unavailable, Girlie checks favorite flags on songs in your library and
+shows a warning. The other tabs use Apple's favorites flags on library
+items. Availability depends on the account and region. These views are
+read-only. Hearts and **Girlie favorites** (**Ctrl+3**) stay on this device.
+
+Use **Refresh** to check for changes. **Load more** fetches another batch.
+Filtering, sorting and Play all use the loaded items. Songs that lack a
+playable catalog ID appear as unavailable. Library views are held in
+memory and cleared when the session ends. Tracks you explicitly queue,
+save or play can still appear in local lists and history.
+
+Use **Ctrl+K** to search or paste an Apple Music link. Song links, including
+album links with a song ID in `?i=`, play directly and keep your queue.
+Album, artist and playlist links open in Girlie. For a song with a known
+album, **Song options → View album** opens its track list.
+
+Normal playback and media keys stay in Girlie. **Library → Account**,
+**Open in Apple Music** and links that require Apple’s own interface open
+a visible Apple window. Switching to that window stops the current stream.
+Choose a song or station in Girlie to return to windowless playback.
 
 Full songs require an active Apple Music subscription, an authorized
 player session and support for protected playback. The region button
@@ -178,6 +201,14 @@ names and mappings without downloading audio.
 | Previous or next song | Ctrl+Left / Ctrl+Right |
 | Seek ten seconds | Alt+Left / Alt+Right |
 | Adjust volume or mute | Ctrl+Up / Ctrl+Down / Ctrl+M |
+| Apple Library | Ctrl+1 |
+| Library albums, artists or playlists | Ctrl+Shift+A / Ctrl+Shift+I / Ctrl+Shift+L |
+| Apple Favorites | Ctrl+8 |
+| Girlie favorites | Ctrl+3 |
+| Live radio | Ctrl+6 |
+| Go back or forward | Ctrl+Alt+Left / Ctrl+Alt+Right |
+| Toggle the sidebar | Ctrl+B |
+| Audio details | Ctrl+I |
 | Show the queue | Ctrl+Q |
 | New playlist | Ctrl+N |
 | Toggle mini player | Ctrl+Shift+M |
@@ -189,8 +220,23 @@ reassign it. Press **Esc** to cancel. **Profiles** save appearance,
 playback preferences and shortcuts while leaving your Apple session,
 preview choice and Discord settings alone.
 
-Favorites, playlists, queue and listening history belong to this
-installation. They stay separate from your Apple cloud library. Use
+In **Preferences → Appearance**, adjust sidebar opacity or turn on
+**Reduce motion** to disable page transitions. Export a theme as JSON
+to share the accent, scale, sidebar, featured banner and row density.
+Importing a theme leaves your accounts, shortcuts and music folders alone.
+
+The mini player stays on top and includes volume and a local heart button.
+Click the current song title to inspect the source. For local playback,
+Girlie reports the decoded sample rate and channel count when available.
+Apple Music controls its stream quality. Girlie displays no estimated
+bitrate or lossless badge for it.
+
+Use the tray menu for transport, the mini player or **Quit**. **Preferences
+→ Playback → Minimize to the system tray** is optional. Girlie keeps its
+taskbar entry when it cannot confirm a working tray. Desktop players can
+control shuffle, repeat and volume through MPRIS.
+
+Girlie playlists, the queue and listening history stay on this device. Use
 the moon button for a sleep timer. Shuffle, repeat and automatic advance
 apply to songs selected in Girlie. Apple manages the queue when you start
 playback directly in its player.
@@ -239,4 +285,7 @@ do not verify live account access or subscription playback. See
 [verification](VERIFICATION.md) for more detail.
 
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
-It is unaffiliated with Apple, Google or Discord.
+The [Google Sans font](assets/fonts/GoogleSans.ttf) is distributed separately
+under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The library
+browser draws on [Kapple Music’s MusicKit approach](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6697-L6724).
+Girlie is unaffiliated with Apple, Google or Discord.

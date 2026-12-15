@@ -26,11 +26,10 @@ internal sealed partial class MainWindow : Window
     private readonly Bitmap logo;
     private Button account = null!;
     private TextBox search = null!;
-    private string page = "Discover", query = "", libraryFilter = "", chartError = "", searchError = "", cloudError = "";
-    private int playlistId, sortMode, offset;
-    private bool closing, closed, mini, fetching, libraryMore, gettingCharts, searching, login, authorized;
+    private string page = "Discover", query = "", libraryFilter = "", chartError = "", searchError = "";
+    private int playlistId, sortMode;
+    private bool closing, closed, mini, gettingCharts, searching, login, authorized;
     private List<JsonObject> charts = [], results = [];
-    private readonly List<JsonObject> library = [];
     private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private long sleepAt;
     private double scale => mini ? 1 : Math.Clamp(Num(prefs, "scalePercent", 100) / 100, .85, 1.25);
@@ -68,12 +67,13 @@ internal sealed partial class MainWindow : Window
         logo = new Bitmap(image);
         base.Icon = new WindowIcon(logo);
         Title = "Girlie Music"; Width = 1240; Height = 860;
-        Background = Ink("#110f16"); Foreground = Ink("#f8f4fb");
+        Background = Ink("#0c0b0f"); Foreground = Ink("#f8f4fb");
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        var shell = Line("Auto,*", rail, Rows("Auto,*", top, content));
+        var shell = Line("Auto,*", rail, content);
         shell.ColumnSpacing = 0;
         foreach (var item in shell.Children) item.VerticalAlignment = VerticalAlignment.Stretch;
-        body.Child = shell;
+        body.Child = Rows("Auto,*", top, shell);
+        content.ClipToBounds = true;
         frame.Child = Rows("*,Auto", body, footer);
         canvas.Child = new Grid { Children = { frame, overlay, banner } };
         Content = canvas;
@@ -92,22 +92,11 @@ internal sealed partial class MainWindow : Window
         apple.LoginRequired += () =>
         {
             if (closing) return;
-            Navigate("Apple Music");
-            Toast("Sign in to Apple Music to continue this song.");
+            if (!apple.IsStation) Navigate("Apple Music");
+            Toast("Sign in to Apple Music to continue listening.");
         };
         apple.Finished += () => { if (!isLocal) Advance(false, true); };
-        apple.LibraryResult += result =>
-        {
-            fetching = false;
-            if (!apple.Authorized) return;
-            cloudError = TextOf(result, "error");
-            if (result["songs"] is JsonArray songs)
-            {
-                if (offset == 0) library.Clear();
-                library.AddRange(songs.OfType<JsonObject>()); offset += 50; libraryMore = Flag(result, "more");
-            }
-            if (page == "Apple Music") RefreshPage();
-        };
+        apple.LibraryResult += ReceiveCollection;
         pulse.Tick += (_, _) =>
         {
             if (closing) return;
@@ -119,11 +108,13 @@ internal sealed partial class MainWindow : Window
         if (volume > 0) lastVolume = volume;
         ConfigurePlayer();
         bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
-        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : "Discover";
+        bool favoritesStart = args.Contains("--favorites");
+        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Apple Favorites" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
+            InitializeTray();
             Repaint();
             Send("library"); RefreshDownloads();
             ReloadSources();
@@ -131,7 +122,7 @@ internal sealed partial class MainWindow : Window
             if (offlineStart) return;
             FetchCharts();
             if (signIn) SignIn();
-            else if (Flag(prefs, "restoreApple")) Run(apple.EnsurePlayer());
+            else if (favoritesStart || Flag(prefs, "restoreApple")) Run(apple.EnsurePlayer());
         };
         Closing += Shutdown;
     }
@@ -142,6 +133,7 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        DisposeTray();
         pulse.Stop(); fade.Stop(); sourceCts?.Cancel(); Hide();
         Settings.Write(prefs);
         media.Dispose();
@@ -233,32 +225,27 @@ internal sealed partial class MainWindow : Window
                 Toast("Check the Apple Music song link and try again.");
                 return;
             case CatalogTarget.Browse:
-                OpenApple(input);
+                if (CatalogLink.Collection(input) is { } item)
+                {
+                    search.Clear();
+                    Navigate("Apple Music", item);
+                }
+                else OpenApple(input);
                 return;
         }
-        query = input;
-        if (query.Length == 0) { Navigate("Discover"); return; }
-        searchError = ""; results = []; searching = true;
-        Navigate("Search"); Send("search", new { market = Market, query });
+        if (input.Length == 0) { Navigate("Discover"); return; }
+        Navigate("Search", searchFor: input);
     }
     private IEnumerable<JsonObject> KnownSongs()
     {
         yield return apple.Track;
-        foreach (var song in library.Concat(results).Concat(charts)) yield return song;
+        foreach (var song in library.Songs.Concat(appleFavorites.Songs).Concat(results).Concat(charts)) yield return song;
         foreach (var key in new[] { "favorites", "queue", "history" })
             if (db[key] is JsonArray songs)
                 foreach (var song in songs.OfType<JsonObject>()) yield return song;
         foreach (var playlist in Items(db["playlists"]))
             if (playlist["tracks"] is JsonArray tracks)
                 foreach (var song in tracks.OfType<JsonObject>()) yield return song;
-    }
-    private void FetchLibrary(bool more = false)
-    {
-        if (fetching || !apple.Authorized) return;
-        fetching = true; cloudError = "";
-        if (!more) offset = 0;
-        if (page == "Apple Music") RefreshPage();
-        Run(apple.Library(offset));
     }
     private void SignIn()
     {
@@ -290,11 +277,12 @@ internal sealed partial class MainWindow : Window
             {
                 if (login) { login = false; Activate(); }
                 prefs["restoreApple"] = true; Settings.Write(prefs);
-                if (page == "Apple Music" && library.Count == 0) FetchLibrary();
+                if (IsCloudPage) FetchLibrary();
+                if (page == "Radio") FetchStations();
             }
             else
             {
-                library.Clear(); offset = 0; libraryMore = fetching = false; cloudError = "";
+                ClearCollections(); Sidebar();
             }
         }
         if (apple.SessionError != "") login = false;
@@ -307,35 +295,26 @@ internal sealed partial class MainWindow : Window
         if (accountState == state) return;
         accountState = state;
         if (account != null) UpdateAccount();
-        if (page == "Apple Music") RefreshPage();
+        if (IsCloudPage || page == "Radio") RefreshPage();
     }
 
-    private void Navigate(string name)
-    {
-        if (mini) Mini();
-        CloseDialog();
-        if (page != name) { sortMode = 0; libraryFilter = ""; }
-        page = name;
-        if (page is "Top 50" or "Discover" && !gettingCharts && charts.Count == 0) FetchCharts();
-        if (page == "Downloads") RefreshDownloads();
-        if (page == "Apple Music")
-        {
-            if (!apple.Authorized) Run(apple.EnsurePlayer());
-            else if (library.Count == 0) FetchLibrary();
-        }
-        if (page == "Radio") OpenApple($"https://music.apple.com/{Market}/radio");
-        Sidebar(); RefreshPage(); Focus();
-    }
     private void RefreshPage()
     {
+        string view = IsCloudPage ? $"{page}/{appleView.Category}/{appleView.Id}" : page;
+        bool changed = lastView != "" && lastView != view;
+        bool backwards = PivotIndex(page) < PivotIndex(lastView.Split('/')[0]);
+        lastView = view;
+        bool panorama = page == "Discover" && charts.Count > 0;
+        content.Padding = panorama ? new Thickness(0) : new Thickness(30, 11, 30, 12);
         content.Child = page switch
         {
             "Downloads" => DownloadsPage(),
             "Preferences" => PreferencesPage(),
-            "Apple Music" => CloudPage(),
+            "Apple Music" or "Apple Favorites" => CloudPage(),
             "Radio" => RadioPage(),
             _ => ExplorePage()
         };
+        if (changed) Sweep(content.Child, backwards ? -1 : 1);
     }
     private void Repaint()
     {
@@ -343,67 +322,6 @@ internal sealed partial class MainWindow : Window
         MinHeight = mini ? 100 : Math.Round(698 * scale);
         canvas.LayoutTransform = new ScaleTransform(scale, scale);
         body.IsVisible = !mini;
-        content.Padding = new(28, 0, 26, 10);
         Sidebar(); Toolbar(); RefreshPage(); BuildDeck(); UpdatePlayback();
-    }
-    private void Toolbar()
-    {
-        search = Input("Search songs and artists");
-        search.Text = page == "Search" ? query : "";
-        // Percent-encoded titles can make shared links much longer than a text search.
-        search.MaxLength = 4096; search.BorderThickness = new(0); search.Background = Brushes.Transparent;
-        search.Padding = new(0, 7);
-        search.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Search(search.Text ?? ""); e.Handled = true; } };
-        var bar = Card(Line("Auto,*,Auto", Icon("search", 20, "#bdb3cc"), search, Txt(KeyFor("find"), 12, "#a89db6")), "#211d29", 0);
-        bar.MaxWidth = 490; bar.Padding = new(13, 0); bar.HorizontalAlignment = HorizontalAlignment.Stretch;
-        bar.CornerRadius = new(14); bar.BorderBrush = Ink("#372e41"); bar.BorderThickness = new(1);
-        var side = Btn("", () => Command("side"), "list", hint: "Show sidebar");
-        side.IsVisible = !rail.IsVisible;
-        account = Btn("", () => { if (authorized || (Flag(prefs, "restoreApple") && !login)) Navigate("Apple Music"); else SignIn(); });
-        UpdateAccount();
-        var panel = Line("Auto,*,Auto,Auto,Auto,Auto", side, bar,
-            Btn(Market.ToUpperInvariant(), ChooseMarket, "globe", hint: Markets.GetValueOrDefault(Market, Market)),
-            Btn("", Palette, "command", hint: "Command palette"), Btn("", () => Navigate("Preferences"), "settings", hint: "Preferences"), account);
-        panel.ColumnSpacing = 6;
-        top.Child = panel; top.Padding = new(22, 18, 26, 18);
-    }
-    private void UpdateAccount()
-    {
-        var label = authorized ? "Apple Library" : apple.Checking ? "Connecting…" :
-            apple.SigningIn ? "Signing in…" : Flag(prefs, "restoreApple") && apple.SessionError == "" ? "Apple Library" : "Sign in";
-        account.Content = Row(8, Icon("user", 18), Txt(label, 14, bold: true));
-        Avalonia.Automation.AutomationProperties.SetName(account, label);
-    }
-    private void Sidebar()
-    {
-        rail.Width = 214; rail.Background = Ink("#191520"); rail.Padding = new(14, 21, 14, 15);
-        rail.IsVisible = Flag(prefs, "showSide", true);
-        if (!rail.IsVisible) return;
-        Button Nav(string name, string icon, string? label = null, int list = -1)
-        {
-            bool active = name == page && (name != "Playlist" || list == playlistId);
-            var b = Btn("", () => { if (list >= 0) playlistId = list; Navigate(name); });
-            b.Content = Line("Auto,*", Icon(icon, 19, active ? Accent : "#dad3e3"), Txt(label ?? name, 14, active ? Accent : "#ded8e7", true));
-            b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            b.Padding = new(14, 0); b.Height = 38; b.CornerRadius = new(11);
-            if (active) b.Background = Ink("#3d2639");
-            Avalonia.Automation.AutomationProperties.SetName(b, label ?? name);
-            return b;
-        }
-        var title = Row(10, new Image { Source = logo, Width = 35, Height = 35 }, Txt("Girlie Music", 21, bold: true));
-        title.Margin = new(8, 0, 0, 21);
-        var heading = Txt("LIBRARY", 11, "#ab9db8", true); heading.LetterSpacing = 1.8; heading.Margin = new(14, 18, 0, 6);
-        var playlists = Txt("PLAYLISTS", 11, "#ab9db8", true); playlists.LetterSpacing = 1.8; playlists.Margin = new(14, 0, 0, 0);
-        var listHeader = Line("*,Auto", playlists, Btn("", () => EditPlaylist(false), "plus", hint: "New playlist"));
-        listHeader.Margin = new(0, 9, 0, 0);
-        var links = Col(2, Nav("Discover", "compass"), Nav("Top 50", "chart"), Nav("Apple Music", "music", "Apple Library"),
-            Nav("Radio", "radio"), heading, Nav("Favorites", "heart"), Nav("History", "history"), Nav("Downloads", "download"),
-            Nav("Queue", "queue"), listHeader);
-        foreach (var list in Items(db["playlists"])) links.Children.Add(Nav("Playlist", "list", TextOf(list, "name"), (int)Num(list, "id")));
-        if (Items(db["playlists"]).Count == 0)
-        {
-            var empty = Txt("No playlists yet", 13, "#a89eb5"); empty.Margin = new(14, 7, 0, 0); links.Children.Add(empty);
-        }
-        rail.Child = Rows("Auto,*,Auto", title, new ScrollViewer { Content = links }, Nav("Preferences", "settings"));
     }
 }

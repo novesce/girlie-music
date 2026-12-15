@@ -84,6 +84,17 @@ internal static class MediaTests
         state["position"] = 10.5;
         desktop.Update(state);
         Check(await seeked.Task.WaitAsync(TimeSpan.FromSeconds(3)) == 10_500_000, "confirmed seek");
+        await player.SetAsync("Shuffle", true);
+        await player.SetAsync("LoopStatus", "Track");
+        Check(commands.TakeLast(2).SequenceEqual([("setShuffle", 1d), ("setRepeat", 2d)]), "desktop shuffle and repeat");
+        state["shuffle"] = true;
+        state["repeat"] = 2;
+        state["track"] = new JsonObject { ["stationId"] = "ra.123", ["title"] = "Station" };
+        state["duration"] = 0;
+        desktop.Update(state);
+        var live = await player.GetAllAsync();
+        Check(live.Shuffle && live.LoopStatus == "Track" && !live.CanGoNext && !live.CanSeek && live.CanPause,
+            "radio capabilities and saved playback modes");
         state["track"] = null;
         desktop.Update(state);
         var stopped = await player.GetAllAsync();
@@ -108,6 +119,7 @@ internal static class MediaTests
         player.Volume = 0.42;
         player.Play(flac);
         await Wait(() => player.Playing && player.Position > 0.1, "FLAC playback");
+        Check(player.Format == (48000, 1), "source sample rate and channels");
         player.Pause();
         Check(!player.Playing && Math.Abs(player.Duration - 3) < 0.01 && player.Volume == 0.42, "pause and duration");
         player.Seek(1.2);

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Text.Json.Nodes;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 
 namespace GirlieMusic;
 
@@ -58,7 +58,7 @@ internal sealed partial class MainWindow
     private void Toggle()
     {
         if (isLocal) local.Toggle();
-        else if (apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
+        else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
         else if (page == "Downloads")
         {
             if (downloads.Count > 0) PlayDownload(0);
@@ -83,6 +83,7 @@ internal sealed partial class MainWindow
     private void Advance(bool back = false, bool ended = false)
     {
         if (ended && !Flag(prefs, "autoplay", true) && repeat != 2) return;
+        if (!isLocal && apple.IsStation) { Toast("Choose a station in Radio to change channels."); return; }
         if (back && position > 4) { Seek(0); return; }
         if (isLocal && (ended && repeat == 2 || !offline && back))
         {
@@ -109,6 +110,8 @@ internal sealed partial class MainWindow
             case "quit": Close(); break;
             case "seek": Seek(value); break;
             case "volume": SetVolume(value); break;
+            case "setShuffle": shuffle = value != 0; BuildDeck(); UpdatePlayback(); break;
+            case "setRepeat": repeat = (int)value; BuildDeck(); UpdatePlayback(); break;
             case "pause": Pause(); break;
             case "stop": Stop(); break;
             case "play": if (!playing) Toggle(); break;
@@ -138,6 +141,8 @@ internal sealed partial class MainWindow
             ["playing"] = playing,
             ["position"] = position,
             ["duration"] = duration,
+            ["shuffle"] = shuffle,
+            ["repeat"] = repeat,
             ["volume"] = volume
         };
         media.Update(state);
@@ -160,40 +165,64 @@ internal sealed partial class MainWindow
             recorded = id;
             if (Flag(prefs, "historyEnabled", true)) Send("recent", new { track = song });
         }
-        var label = offline ? "FLAC  ·  Offline" :
+        var label = isLocal ? SourceLabel() :
             apple.Loading ? "Loading Apple Music…" : apple.Preview ? "Apple Music preview" :
-            apple.ProtectedAudio ? "Apple Music" : "";
+            apple.IsStation ? "Live  ·  Apple Music Radio" : apple.ProtectedAudio ? "Apple Music" : "";
         var key = $"{id}/{title}/{TextOf(song, "artist")}/{label}/{playing}";
         if (deckId != key)
         {
             deckId = key; Title = title.Length > 0 ? title + " · Girlie Music" : "Girlie Music";
-            var details = Col(2, Txt(title.Length > 0 ? title : "Nothing playing", 14, bold: true),
-                Txt(TextOf(song, "artist", isLocal ? "Downloads" : "Girlie Music"), 13, "#b9aec5"));
-            if (label != "") details.Children.Add(Txt(label, 11, Accent, true));
-            var art = Cover(TextOf(song, "artwork"), mini ? 43 : 58);
+            var name = Txt(title.Length > 0 ? title : "nothing playing", mini ? 16 : 18);
+            name.LetterSpacing = -.4;
+            var details = Col(2, name,
+                Txt(TextOf(song, "artist", isLocal ? "Downloads" : "Girlie Music"), 13, "#bcb9c3"));
+            if (label != "")
+            {
+                var source = Txt(label.ToUpperInvariant(), 10, Accent, true);
+                source.LetterSpacing = 1.2;
+                details.Children.Add(source);
+            }
+            if (title.Length > 0)
+            {
+                ToolTip.SetTip(details, title + " · Audio details");
+                details.Cursor = Hand;
+                details.PointerPressed += (_, e) => { if (e.GetCurrentPoint(details).Properties.IsLeftButtonPressed) AudioDetails(); };
+            }
+            var art = Cover(TextOf(song, "artwork"), mini ? 48 : 60);
+            if (art is Border cover)
+            {
+                cover.CornerRadius = new(1);
+                if (TextOf(song, "artwork") == "")
+                {
+                    cover.Background = Ink("#12ffffff");
+                    cover.Child = Icon("music", mini ? 22 : 27, Accent);
+                }
+            }
             art.Cursor = Hand;
-            art.PointerPressed += (_, _) => Navigate(offline ? "Downloads" : "Apple Music");
-            now.Child = !mini && id.Length > 0 ? Line("Auto,*,Auto", art, details, Row(0, Heart(song), DownloadButton(song))) :
+            art.PointerPressed += (_, _) => Navigate(offline ? "Downloads" : apple.IsStation ? "Radio" : "Apple Music");
+            now.Child = id.Length > 0 ? Line("Auto,*,Auto", art, details, mini ? Heart(song) : Row(0, Heart(song), DownloadButton(song))) :
                 Line("Auto,*", art, details);
-            play.Content = Icon(playing || apple.Loading && !isLocal ? "pause" : "play", 20, "#30162d");
-            ToolTip.SetTip(play, playing ? "Pause" : "Play");
+            bool showPause = playing || apple.Loading && !isLocal;
+            play.Content = Icon(showPause ? "pause" : "play", 21, Accent);
+            ToolTip.SetTip(play, showPause ? "Pause" : "Play");
+            AutomationProperties.SetName(play, showPause ? "Pause" : "Play");
             UpdateSongButtons();
         }
         if (!seeking) { seek.Maximum = Math.Max(1, duration); seek.Value = position; }
-        seek.IsEnabled = duration > 0;
-        elapsed.Text = TimeText(position); remaining.Text = TimeText(duration);
+        seek.IsEnabled = duration > 0 && (isLocal || !apple.IsStation);
+        elapsed.Text = TimeText(position); remaining.Text = !isLocal && apple.IsStation ? "LIVE" : TimeText(duration);
         UpdatePagePlayback(); Report();
     }
     private void Mini()
     {
         if (!mini)
         {
-            normalState = WindowState; normalSize = Bounds.Size; mini = true;
+            normalState = WindowState; normalSize = Bounds.Size; mini = true; Topmost = true;
             WindowState = WindowState.Normal; Repaint(); Width = 620; Height = 106;
         }
         else
         {
-            mini = false; Repaint(); Width = normalSize.Width; Height = normalSize.Height;
+            mini = false; Topmost = false; Repaint(); Width = normalSize.Width; Height = normalSize.Height;
             WindowState = normalState;
         }
     }
@@ -209,56 +238,102 @@ internal sealed partial class MainWindow
             }, "timer"));
         Dialog(list, 340);
     }
+    private Button TransportButton(string glyph, Action click, string hint, bool main = false)
+    {
+        var button = Btn("", click, hint: hint);
+        var size = main ? 46 : 34;
+        button.Width = button.Height = size;
+        button.MinWidth = button.MinHeight = 0;
+        button.Padding = new(0);
+        button.CornerRadius = new(size / 2);
+        button.BorderBrush = Ink(main ? Accent : "#c2bec9");
+        button.BorderThickness = new(main ? 2 : 1.5);
+        button.Content = Icon(glyph, main ? 21 : 16, main ? Accent : "#faf8fc");
+        button.Resources["ButtonBackgroundPointerOver"] = Ink("#20ffffff");
+        button.Resources["ButtonBackgroundPressed"] = Ink("#35ffffff");
+        button.Resources["ButtonBorderBrushPointerOver"] = Ink(Accent);
+        button.Resources["ButtonBorderBrushPressed"] = Brushes.White;
+        return button;
+    }
+    private Slider DeckSlider(string label, double value = 0)
+    {
+        var slider = new Slider
+        {
+            // Keep the Fluent thumb's full hit target, including at touch scale.
+            Minimum = 0, Maximum = 1, Value = value, Height = 40, Margin = new(0, -7),
+            Foreground = Ink(Accent), Cursor = Hand
+        };
+        AutomationProperties.SetName(slider, label);
+        slider.Resources["SliderHorizontalThumbWidth"] = 10d;
+        slider.Resources["SliderHorizontalThumbHeight"] = 10d;
+        slider.Resources["SliderTrackThemeHeight"] = 2d;
+        slider.Resources["SliderTrackValueFillPointerOver"] = Ink(Accent);
+        slider.Resources["SliderTrackValueFillPressed"] = Ink(Accent);
+        slider.Resources["SliderThumbBackground"] = Ink(Accent);
+        slider.Resources["SliderThumbBackgroundPointerOver"] = Brushes.White;
+        slider.Resources["SliderThumbBackgroundPressed"] = Ink(Accent);
+        slider.Resources["SliderTrackFill"] = Ink("#56515e");
+        slider.Resources["SliderTrackFillDisabled"] = Ink("#48444e");
+        slider.Resources["SliderThumbBackgroundDisabled"] = Brushes.Transparent;
+        return slider;
+    }
     private void BuildDeck()
     {
         deckId = "";
         now = new Border();
-        play = Btn("", Toggle, "play", true, "Play or pause"); play.Height = play.Width = 46; play.CornerRadius = new(23);
-        var controls = Row(mini ? 2 : 8);
+        play = TransportButton("play", Toggle, "Play", true);
+        var controls = Row(mini ? 9 : 13);
+        controls.ZIndex = 1;
         controls.HorizontalAlignment = HorizontalAlignment.Center;
         if (!mini) controls.Children.Add(Mode("shuffle", "Shuffle", shuffle));
-        controls.Children.Add(Btn("", () => Advance(true), "previous", hint: "Previous"));
+        controls.Children.Add(TransportButton("previous", () => Advance(true), "Previous"));
         controls.Children.Add(play);
-        controls.Children.Add(Btn("", () => Advance(), "next", hint: "Next"));
+        controls.Children.Add(TransportButton("next", () => Advance(), "Next"));
         if (!mini) controls.Children.Add(Mode("repeat", new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat], repeat > 0));
         Button Mode(string name, string hint, bool enabled)
         {
             var btn = Btn("", () => Command(name), name, hint: hint);
-            if (enabled) { btn.Content = Icon(name, 18, Accent); btn.Background = Ink("#46293d"); }
+            btn.Content = Icon(name, 18, enabled ? Accent : "#c5c1ca");
+            if (enabled) btn.Background = Ink("#11ffffff");
             return btn;
         }
-        elapsed = Txt("0:00", 12, "#c0b8cb"); remaining = Txt("0:00", 12, "#c0b8cb");
-        seek = new Slider { Minimum = 0, Maximum = 1, Height = 44, Foreground = Ink(Accent) };
+        elapsed = Txt("0:00", 12, "#dedbe3"); remaining = Txt("0:00", 12, "#bab6c3");
+        seek = DeckSlider("Playback position");
         seek.AddHandler(PointerPressedEvent, (_, _) => seeking = true, RoutingStrategies.Tunnel);
         seek.AddHandler(PointerReleasedEvent, (_, _) => { if (seeking) Seek(seek.Value); seeking = false; }, RoutingStrategies.Tunnel, true);
         seek.PointerCaptureLost += (_, _) => { if (seeking) Seek(seek.Value); seeking = false; };
         seek.KeyUp += (_, _) => Seek(seek.Value);
-        var transport = Col(3, controls, Line("Auto,*,Auto", elapsed, seek, remaining));
+        var transport = Col(2, controls, Line("Auto,*,Auto", elapsed, seek, remaining));
+        transport.MaxWidth = 580;
         mute = Btn("", () => Command("mute"), volume > 0 ? "volume" : "muted", hint: "Mute");
-        volumeBar = new Slider
-        {
-            Minimum = 0,
-            Maximum = 1,
-            Value = volume,
-            Width = 76,
-            Height = 44,
-            Foreground = Ink(Accent),
-            SmallChange = .05,
-            LargeChange = .10
-        };
+        volumeBar = DeckSlider("Volume", volume);
+        volumeBar.Width = 88;
+        volumeBar.SmallChange = .05;
+        volumeBar.LargeChange = .10;
         volumeBar.ValueChanged += (_, _) => { if (!volumeUpdating) SetVolume(volumeBar.Value); };
-        var tools = Row(1);
+        var tools = Row(3);
         if (!mini)
         {
             tools.Children.Add(Btn("", TimerMenu, "timer", hint: "Sleep timer"));
             tools.Children.Add(Btn("", () => Navigate("Queue"), "queue", hint: "Open queue"));
         }
         tools.Children.Add(mute);
-        if (!mini) tools.Children.Add(volumeBar);
+        if (mini) volumeBar.Width = 64;
+        tools.Children.Add(volumeBar);
         tools.Children.Add(Btn("", Mini, "mini", hint: mini ? "Full player" : "Mini player"));
         tools.HorizontalAlignment = HorizontalAlignment.Right;
-        footer.Background = Ink("#1f1a26"); footer.Padding = new(mini ? 13 : 22, 5);
-        footer.BorderBrush = Ink("#38303f"); footer.BorderThickness = new(0, 1, 0, 0);
+        var rose = Color.Parse(Accent);
+        footer.Background = new LinearGradientBrush
+        {
+            StartPoint = RelativePoint.TopLeft, EndPoint = new RelativePoint(1, .5, RelativeUnit.Relative),
+            GradientStops = [
+                new GradientStop(Color.FromArgb(242, (byte)(16 + rose.R / 20), (byte)(15 + rose.G / 20), (byte)(19 + rose.B / 20)), 0),
+                new GradientStop(Color.Parse("#ec121116"), .48),
+                new GradientStop(Color.Parse("#f015141a"), 1)
+            ]
+        };
+        footer.Padding = new(mini ? 14 : 32, 8);
+        footer.BorderBrush = Ink("#24ffffff"); footer.BorderThickness = new(0, 1, 0, 0);
         footer.Child = Line(mini ? "1*,1.25*,Auto" : "30*,40*,30*", now, transport, tools);
     }
 }
