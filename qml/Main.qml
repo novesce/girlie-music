@@ -67,6 +67,7 @@ ApplicationWindow {
     property int listId: -1
     property string query: ""
     property bool gettingCharts: false
+    property bool deferredCharts: false
     property bool searching: false
     property string chartError
     property string searchError
@@ -94,6 +95,74 @@ ApplicationWindow {
     property string recorded: ""
     property bool session: false
     readonly property bool local: !!localInfo.url
+    readonly property bool offline: localInfo.kind==="download"
+    readonly property string musicFolder: String(StandardPaths.writableLocation(StandardPaths.MusicLocation))
+    property var downloads: []
+    property string downloadsFolder: ""
+    property bool downloading: false
+    property string downloadStage: ""
+    property real downloadProgress: -1
+    property string downloadError: ""
+    property string downloadNotice: ""
+    function refreshDownloads() { send("downloads",{music:musicFolder}) }
+    function openDownloads() {
+        if (!downloadsFolder || !Qt.openUrlExternally(downloadsFolder)) {
+            refreshDownloads()
+            toast("Couldn’t open the downloads folder. Try again.")
+        }
+    }
+    function startDownload(source) {
+        if (downloading) return false
+        downloading=true; downloadStage="Preparing"; downloadProgress=-1
+        downloadError=downloadNotice=""
+        send("download",{source:source,music:musicFolder})
+        return true
+    }
+    function cancelDownload() {
+        if (!downloading) return
+        downloadStage="Cancelling…"; downloadProgress=-1
+        send("cancelDownload")
+    }
+    function downloadReply(topic,data,error) {
+        if (topic==="downloadProgress") {
+            if (downloading && downloadStage!=="Cancelling…") {
+                downloadStage=data.stage
+                downloadProgress=data.fraction
+            }
+            return
+        }
+        if (topic==="downloads") {
+            if (error) { downloadError=error; return }
+            downloads=data.tracks; downloadsFolder=data.folder
+            return
+        }
+        downloading=false
+        downloadError=error
+        downloadNotice=error ? "" : topic==="downloadCancelled" ? "Cancelled" : "Saved “"+data.title+"” as FLAC"
+        if (page!=="Downloads") toast(error || downloadNotice)
+        if (!error) refreshDownloads()
+    }
+    function playDownload(index) {
+        const track=downloads[index]
+        if (!track) return
+        if (offline && localInfo.url===track.url) { toggle(); return }
+        if (rendering) { toast("Cancel the local render first."); return }
+        if (apple) apple.pause()
+        if (local) releaseLocal()
+        selected={}; session=false; send("reset")
+        localInfo={kind:"download",title:track.title,url:track.url}
+        filePlayer.source=track.url
+        filePlayer.play()
+    }
+    function advanceDownload(back,ended) {
+        const n=downloads.length
+        const index=downloads.findIndex(song=>song.url===localInfo.url)
+        if (index<0 || (ended && repeatMode===0 && index===n-1)) return
+        let next=(index+(back ? -1 : 1)+n)%n
+        if (shuffle && n>1 && !back) next=(index+1+Math.floor(Math.random()*(n-1)))%n
+        if (next===index) { filePlayer.position=0; filePlayer.play() }
+        else playDownload(next)
+    }
     readonly property bool webPage: page==="Account" || page==="Radio"
     readonly property bool signedIn: !!apple?.authorized
     readonly property bool signingIn: webPage && !!apple?.signingIn
@@ -135,7 +204,7 @@ ApplicationWindow {
     }
     onSigningInChanged: if (!signingIn && signedIn) Qt.callLater(completeLogin)
     readonly property var apple: browser.item
-    readonly property var current: local ? {title:localInfo.title,artist:"NAP  •  "+localInfo.format,artwork:"",id:""} :
+    readonly property var current: local ? {title:localInfo.title,artist:offline?"Downloads":"NAP  •  "+localInfo.format,artwork:"",id:""} :
         (apple && apple.track.title ? apple.track : selected)
     readonly property bool playing: local ? filePlayer.playing : !!apple && apple.playing
     readonly property real position: local ? filePlayer.position/1000 : apple ? apple.position : 0
@@ -152,6 +221,7 @@ ApplicationWindow {
         if (page==="Search") {
             searching=true; results=[]; searchError=""; send("search",{market:prefs.market,query:query})
         } else {
+            deferredCharts=false
             gettingCharts=true; chartError=""; send("charts",{market:prefs.market,refresh:!!refresh})
         }
     }
@@ -160,11 +230,13 @@ ApplicationWindow {
         pane.forceActiveFocus()
         if (name!=="Account") loginPending=false
         page=name
+        if (deferredCharts && (name==="Discover" || name==="Top 50")) fetch(false)
         if (name==="Apple Music") {
             browser.active=true
             apple.ensurePlayer()
             if (signedIn && !cloudSongs.length) fetchLibrary()
         }
+        if (name==="Downloads") refreshDownloads()
         if (name==="Audio") send("napStatus")
         if (webPage) {
             if (rendering) cancelRender()
@@ -227,6 +299,7 @@ ApplicationWindow {
         if (rendering) return
         if (ended && !prefs.autoplay && repeatMode!==2) { pause(); return }
         if (back && position>4) { seek(0); return }
+        if (offline && !(ended && repeatMode===2)) { advanceDownload(back,ended); return }
         if (local && (back || (ended && repeatMode===2))) { filePlayer.position=0; filePlayer.play(); return }
         if (session || db.queue.length) {
             send("advance",{back:back,ended:ended,queued:db.queue.length>0,repeat:repeatMode,shuffle:shuffle})
@@ -241,13 +314,18 @@ ApplicationWindow {
             else { if (filePlayer.mediaStatus===MediaPlayer.EndOfMedia) filePlayer.position=0; filePlayer.play() }
         } else if (apple && (apple.loading || apple.duration || webPage)) apple.toggle()
         else if (current.id) playTrack(current)
+        else if (page==="Downloads") {
+            if (downloads.length) playDownload(0)
+            else toast("Save a track to play it offline.")
+        }
         else if (page==="Queue" && db.queue.length) advance()
         else if (songs.length) playFrom(songs,0)
         else navigate("Apple Music")
     }
     function pause() { if (local) filePlayer.pause(); else if (apple) apple.pause() }
     function releaseLocal() {
-        filePlayer.stop(); filePlayer.source=""; localInfo={}; send("clearRender")
+        if (!offline) send("clearRender")
+        filePlayer.stop(); filePlayer.source=""; localInfo={}
     }
     function stop() {
         if (rendering) cancelRender()
@@ -298,7 +376,14 @@ ApplicationWindow {
     Timer { id: hideToast; interval: 4600; onTriggered: notification.visible=false }
     Component.onCompleted: {
         volume=prefs.rememberVolume?prefs.level:0.7
-        report(); send("library"); send("napStatus"); fetch(false)
+        report(); send("library"); send("napStatus")
+        if (host.startDownloads) {
+            deferredCharts=true
+            showMaximized()
+            navigate("Downloads")
+            return
+        }
+        fetch(false)
         if (host.startSignIn) {
             showMaximized()
             Qt.callLater(signIn)
@@ -321,6 +406,7 @@ ApplicationWindow {
         }
         function onReply(topic,json,error) {
             const data=JSON.parse(json)
+            if (topic.startsWith("download")) { win.downloadReply(topic,data,error); return }
             if (topic==="discordStatus") win.discordStatus=data.status
             if (topic==="charts") { win.gettingCharts=false; win.chartError=error }
             if (topic==="search") { win.searching=false; win.searchError=error }
@@ -346,7 +432,7 @@ ApplicationWindow {
     MediaPlayer {
         id: filePlayer
         audioOutput: AudioOutput { volume: win.volume }
-        onErrorOccurred: (error,msg) => win.toast(msg)
+        onErrorOccurred: (error,msg) => win.toast(win.offline ? "Couldn’t play the saved FLAC. Refresh Downloads and try again." : msg)
         onMediaStatusChanged: if (mediaStatus===MediaPlayer.EndOfMedia) win.advance(false,true)
     }
 
@@ -368,6 +454,7 @@ ApplicationWindow {
         {id:"queue", name:"Open queue",key:"Ctrl+Q"},
         {id:"add", name:"New playlist",key:"Ctrl+N"},
         {id:"mini", name:"Toggle mini player",key:"Ctrl+Shift+M"},
+        {id:"downloads", name:"Open downloads",key:"Ctrl+7"},
         {id:"local", name:"Open local Atmos file",key:"Ctrl+O"},
         {id:"side", name:"Toggle sidebar",key:"Ctrl+B"},
         {id:"shuffle", name:"Toggle shuffle",key:"Ctrl+S"},
@@ -409,6 +496,7 @@ ApplicationWindow {
         case "queue": navigate("Queue"); break
         case "add": if (mini) toggleMini(); editPlaylist(false); break
         case "mini": toggleMini(); break
+        case "downloads": navigate("Downloads"); break
         case "local": if (mini) toggleMini(); chooseFile(); break
         case "side": prefs.showSide=!prefs.showSide; break
         case "shuffle": shuffle=!shuffle; break
@@ -427,7 +515,7 @@ ApplicationWindow {
         delegate: Shortcut {
             required property var modelData
             sequence: win.keyFor(modelData.id)
-            enabled: !libraryPage.item?.filtering && !win.editingKey && !editor.visible && !question.visible && !commands.visible &&
+            enabled: !(downloadsPage.item as DownloadsPage)?.typing && !(libraryPage.item as LibraryPage)?.filtering && !win.editingKey && !editor.visible && !question.visible && !commands.visible &&
                 (!win.apple?.signingIn || !win.webPage) &&
                 (!win.webPage || ["commands","find","home","settings"].includes(modelData.id)) &&
                 (!searchBox.activeFocus || modelData.id==="find" || modelData.id==="commands")
@@ -482,7 +570,11 @@ ApplicationWindow {
             }
             Item {
                 anchors { top: tools.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
-                Explore { id: explore; anchors.fill: parent; app: win; visible: !win.webPage && !audio.visible && !settings.visible && !libraryPage.visible }
+                Explore { id: explore; anchors.fill: parent; app: win; visible: !win.webPage && !audio.visible && !settings.visible && !libraryPage.visible && !downloadsPage.visible }
+                Loader {
+                    id: downloadsPage; anchors.fill: parent; active: win.page==="Downloads"
+                    visible: active; sourceComponent: DownloadsPage { app: win }
+                }
                 Loader {
                     id: libraryPage; anchors.fill: parent; active: win.page==="Apple Music"
                     visible: active; sourceComponent: LibraryPage { app: win }
@@ -534,7 +626,7 @@ ApplicationWindow {
                         }
                         onNeedsAttention: msg => win.toast(msg)
                         onIssue: msg => win.toast(msg)
-                        onFinished: if (win.session || win.db.queue.length) win.advance(false,true)
+                        onFinished: if (!win.local && (win.session || win.db.queue.length)) win.advance(false,true)
                     }
                 }
             }

@@ -4,5 +4,7 @@ CatalogTests.Run();
 NapTests.Run();
 PlaybackTests.Run();
 SignInTests.Run();
+FlacEncoderTests.Run();
+DownloadsTests.Run().GetAwaiter().GetResult();
 DiscordTests.Run();
 Console.WriteLine("Girlie Music checks passed.");

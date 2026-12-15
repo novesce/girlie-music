@@ -78,6 +78,38 @@ controls verification. To try the engine’s normal WebAuthn support, run
 `GIRLIE_WEBAUTHN=1 ~/.local/bin/girlie-music --sign-in`. On other
 versions, set `GIRLIE_WEBAUTHN=0` to opt into the workaround.
 
+### Downloads and offline FLAC
+
+Open **Downloads** in the sidebar or press **Ctrl+7**. Paste a direct
+HTTPS audio link and click **Save FLAC**, or use **Choose file** to
+import an unprotected recording from your computer. Click a saved track
+to play or pause it. The saved list, seek and transport controls work
+offline without an Apple account. Launch directly into Downloads with
+`~/.local/bin/girlie-music --downloads` to defer loading the Apple player
+and catalog until you use them.
+
+**Open folder** shows the files in the system Music directory under
+`Girlie Music` (usually `~/Music/Girlie Music/`). The list is built from
+the FLACs in that folder. Refresh it after moving or renaming files.
+Duplicate names get a number. Cancelling a transfer discards its temporary
+files and leaves completed songs alone.
+
+- Use files you have permission to download. The link must return a
+  complete audio file over HTTPS. Downloads use a separate connection
+  without browser cookies. Signed download links work until they expire.
+  Apple Music song pages and protected subscription streams cannot be
+  exported as FLAC. For subscription downloads, use
+  [Apple’s offline listening options](https://support.apple.com/en-us/118288).
+- Existing FLAC files are verified and copied unchanged. Girlie uses
+  FFmpeg and ffprobe for WAV, AIFF, Apple Lossless (M4A), AAC, MP3,
+  Ogg Vorbis and Opus. It keeps the source rate and channels and retains
+  supported tags and cover art. Converting MP3 or AAC to FLAC cannot
+  restore discarded detail. Float and higher-precision PCM convert at
+  up to 24 bits.
+- One file can be saved at a time. The source limit is 1 GiB and the
+  output must be under 2 GiB. Allow space for both during a download.
+  FFmpeg verifies the finished file before it appears in the list.
+
 ## Make it yours
 
 - Press **Ctrl+Shift+P** to find a command by name and see its current key.

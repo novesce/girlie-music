@@ -9,7 +9,7 @@ Flickable {
     required property var app
     readonly property bool local: app.page === "Local Atmos"
     readonly property var nap: app.nap
-    readonly property var info: app.localInfo
+    readonly property var info: app.offline ? ({}) : app.localInfo
     readonly property bool loaded: !!info.format && !app.rendering
     readonly property bool canSwitch: !!nap.routed && !nap.switching && !app.switching
     readonly property string output: nap.output || nap.profile || nap.kind || ""

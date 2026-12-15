@@ -18,14 +18,14 @@ Rectangle {
                 Layout.preferredWidth: deck.app.mini?42:60; Layout.preferredHeight: Layout.preferredWidth
                 art: deck.app.current.artwork || ""
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
-                    onClicked: deck.app.navigate(deck.app.local?"Local Atmos":"Apple Music") }
+                    onClicked: deck.app.navigate(deck.app.offline?"Downloads":deck.app.local?"Local Atmos":"Apple Music") }
             }
             Column {
                 Layout.fillWidth: true; spacing: 3
                 Txt { width: parent.width; strong: true; px: 15; text: deck.app.current.title || (deck.app.rendering?"Rendering…":"Nothing playing") }
                 Txt { width: parent.width; color: "#b8aec3"; px: 13; text: deck.app.current.artist || "Girlie Music" }
                 Txt { visible: !!text; width: parent.width; color: deck.app.accent; px: 11; strong: true
-                    text: deck.app.local ? "Binaural  ·  "+String(deck.app.localInfo.backend||"").toUpperCase()
+                    text: deck.app.offline ? "FLAC  ·  Offline" : deck.app.local ? "Binaural  ·  "+String(deck.app.localInfo.backend||"").toUpperCase()
                           : deck.app.apple?.preview && deck.app.current.title ? "Apple Music preview" :
                             deck.app.apple?.protectedAudio && deck.app.playing ? "Apple Music" :
                             deck.app.apple?.loading ? "Loading Apple Music…" : "" }

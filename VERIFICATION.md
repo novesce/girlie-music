@@ -49,6 +49,21 @@ the account region. Keep previews off during this check.
   were tested against an isolated socket. No listening status was posted
   to a real Discord account.
 
+## Downloads
+
+- The managed suite compares decoded PCM hashes for stereo 16-bit WAV
+  and 24-bit ALAC against the resulting FLAC files. It also checks
+  byte-identical FLAC copying, artist and title tags, AAC import and
+  rejection of corrupt files, web pages and playlists. FFmpeg and ffprobe
+  must be installed to run the audio checks.
+- A simulated HTTPS server covers redirects, blocked downgrades, size
+  limits, partial downloads, cancellation, filename collisions and
+  rebuilding the list from disk.
+- In an isolated desktop session, a local HTTPS server redirected the
+  running app to a generated ALAC track. The app saved the FLAC, imported
+  a WAV from disk and played both through the native controls. No Apple
+  account or physical audio output was used in this test.
+
 ## Local object audio
 
 The GUI opened the 48 kHz rendered WAVs from a local TrueHD Atmos track

@@ -10,7 +10,7 @@ namespace GirlieMusic;
 internal static partial class Program
 {
     [LibraryImport("girlieqt", StringMarshalling = StringMarshalling.Utf8)]
-    private static unsafe partial int gm_run(delegate* unmanaged<byte*, byte*, void> callback, string flags, int startSignIn);
+    private static unsafe partial int gm_run(delegate* unmanaged<byte*, byte*, void> callback, string flags, int startPage);
     [LibraryImport("girlieqt")]
     private static partial int gm_chromium_major();
     [LibraryImport("girlieqt", StringMarshalling = StringMarshalling.Utf8)]
@@ -83,7 +83,8 @@ internal static partial class Program
         try
         {
             client = new Client();
-            try { return gm_run(&Request, BrowserFlags(), args.Contains("--sign-in") ? 1 : 0); }
+            int startPage = args.Contains("--downloads") ? 2 : args.Contains("--sign-in") ? 1 : 0;
+            try { return gm_run(&Request, BrowserFlags(), startPage); }
             finally { client.Close().GetAwaiter().GetResult(); }
         }
         catch (Exception e)
@@ -132,21 +133,22 @@ internal sealed class Client
         {
             "napStatus" or "napSwitch" => "nap",
             "cancelRender" or "render" => "render",
+            "cancelDownload" or "download" => "download",
             _ => topic
         };
-        if (topic is not ("search" or "charts" or "render" or "cancelRender" or "napStatus" or "napSwitch" or "openNap"))
+        if (key is not ("search" or "charts" or "render" or "nap" or "openNap" or "download" or "downloads"))
         {
             commands.Writer.TryWrite((topic, json));
             return;
         }
         if (active.TryGetValue(key, out var last))
         {
-            if (topic == "napStatus" && !last.task.IsCompleted) return;
+            if (topic is "napStatus" or "download" && !last.task.IsCompleted) return;
             last.cts.Cancel();
-            if (topic == "cancelRender") return;
+            if (topic is "cancelRender" or "cancelDownload") return;
             last.cts.Dispose();
         }
-        if (topic == "cancelRender") return;
+        if (topic is "cancelRender" or "cancelDownload") return;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = cts.Token;
         var task = Task.Run(async () =>
@@ -154,13 +156,33 @@ internal sealed class Client
             try
             {
                 var args = JsonNode.Parse(json)!.AsObject();
-                string payload = topic is "charts" or "search"
-                    ? await catalog.Fetch(args, token) : await nap.Command(topic, args, token);
-                if (!token.IsCancellationRequested) Program.gm_post(topic, payload, "");
+                string payload = topic switch
+                {
+                    "charts" or "search" => await catalog.Fetch(args, token),
+                    "downloads" => new Downloads((string)args["music"]!).List(),
+                    "download" => await new Downloads((string)args["music"]!).Save(
+                        (string)args["source"]!, (stage, fraction) => Program.gm_post("downloadProgress",
+                            new JsonObject { ["stage"] = stage, ["fraction"] = fraction }.ToJsonString(), ""), token),
+                    _ => await nap.Command(topic, args, token)
+                };
+                // A download that won the race with cancellation is already on disk.
+                if (topic == "download" || !token.IsCancellationRequested) Program.gm_post(topic, payload, "");
             }
             catch (Exception e)
             {
-                if (!token.IsCancellationRequested) Program.gm_post(topic, "{}", e.Message);
+                if (topic == "download" && token.IsCancellationRequested)
+                    Program.gm_post("downloadCancelled", "{}", "");
+                else if (!token.IsCancellationRequested)
+                {
+                    // Keep local paths, signed links and decoder diagnostics out of the UI.
+                    string message = topic switch
+                    {
+                        "downloads" => "Couldn’t open the Girlie Music folder. Check your Music folder permissions.",
+                        "download" when e is not InvalidDataException => "Couldn’t save FLAC. Check the file, free space and folder permissions.",
+                        _ => e.Message
+                    };
+                    Program.gm_post(topic, "{}", message);
+                }
             }
             finally
             {

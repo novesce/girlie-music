@@ -71,6 +71,7 @@ Rectangle {
         }
         Nav { text: "Favorites"; glyph: "heart"; solid: active }
         Nav { text: "History"; glyph: "history" }
+        Nav { text: "Downloads"; glyph: "download" }
         Nav { text: "Local Atmos"; glyph: "open" }
 
         Item { width: 1; height: rail.compact ? 6 : 15 }
