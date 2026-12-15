@@ -381,6 +381,7 @@ Flickable {
             width: general.width
             title: "Playback"; icon: "sound"
             Toggle { text: "Autoplay the next song"; setting: "autoplay" }
+            Toggle { text: "Allow Apple Music previews"; setting: "allowPreviews" }
             Rule {}
             Toggle { text: "Remember volume on startup"; setting: "rememberVolume" }
             Rule {}

@@ -2,6 +2,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
 namespace GirlieMusic;
@@ -9,7 +10,9 @@ namespace GirlieMusic;
 internal static partial class Program
 {
     [LibraryImport("girlieqt", StringMarshalling = StringMarshalling.Utf8)]
-    private static unsafe partial int gm_run(delegate* unmanaged<byte*, byte*, void> callback, string flags);
+    private static unsafe partial int gm_run(delegate* unmanaged<byte*, byte*, void> callback, string flags, int startSignIn);
+    [LibraryImport("girlieqt")]
+    private static partial int gm_chromium_major();
     [LibraryImport("girlieqt", StringMarshalling = StringMarshalling.Utf8)]
     internal static partial void gm_post(string topic, string data, string error);
     private static Client? client;
@@ -24,9 +27,31 @@ internal static partial class Program
         catch (Exception e) { gm_post("error", "{}", e.Message); }
     }
 
+    // QTBUG-149575. These Qt WebEngine builds advertise WebAuthn but their
+    // capability checks can hang forever. Use Apple's password flow on those
+    // builds only. Never override an explicit WebAuth choice or drop other flags.
+    internal static string SignInFlags(string flags, int chromium, string? webAuthn)
+    {
+        if (webAuthn == "1" || (webAuthn != "0" && chromium is < 134 or > 140)) return flags;
+        int insert = -1;
+        foreach (Match match in Regex.Matches(flags, @"(?<!\S)--(enable|disable)-features=(\S*)"))
+        {
+            var features = match.Groups[2].Value.Trim('"', '\'');
+            if (features.Split(',').Any(f => f.Split('<', ':')[0] == "WebAuth")) return flags;
+            if (match.Groups[1].Value == "disable")
+            {
+                var group = match.Groups[2];
+                insert = group.Index + (group.Value.StartsWith('"') || group.Value.StartsWith('\'') ? 1 : 0);
+            }
+        }
+        return insert < 0 ? $"{flags} --disable-features=WebAuth".Trim()
+                          : flags.Insert(insert, "WebAuth,");
+    }
+
     private static string BrowserFlags()
     {
-        string flags = Environment.GetEnvironmentVariable("QTWEBENGINE_CHROMIUM_FLAGS") ?? "";
+        var flags = SignInFlags(Environment.GetEnvironmentVariable("QTWEBENGINE_CHROMIUM_FLAGS") ?? "",
+            gm_chromium_major(), Environment.GetEnvironmentVariable("GIRLIE_WEBAUTHN"));
         if (flags.Contains("--widevine-path")) return flags;
         string? cdm = Environment.GetEnvironmentVariable("GIRLIE_WIDEVINE");
         if (cdm == null && RuntimeInformation.ProcessArchitecture == Architecture.X64)
@@ -53,12 +78,12 @@ internal static partial class Program
             ? $"{flags} --widevine-path={cdm}".Trim() : flags;
     }
 
-    private static unsafe int Main()
+    private static unsafe int Main(string[] args)
     {
         try
         {
             client = new Client();
-            try { return gm_run(&Request, BrowserFlags()); }
+            try { return gm_run(&Request, BrowserFlags(), args.Contains("--sign-in") ? 1 : 0); }
             finally { client.Close().GetAwaiter().GetResult(); }
         }
         catch (Exception e)

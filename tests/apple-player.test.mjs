@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the actual isolated-world transport with public page controls only.
+// No network, browser profile, credentials or Apple account required.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+const qml = readFileSync(new URL('../qml/ApplePlayer.qml', import.meta.url), 'utf8');
+const script = qml.match(/readonly property string transport: `([\s\S]*?)`/)[1];
+
+function page(origin = 'https://music.apple.com') {
+    const elements = new Map();
+    const listeners = new Map();
+    class Audio {
+        constructor(seconds, protectedAudio) {
+            this.duration = seconds;
+            this.mediaKeys = protectedAudio ? {} : null;
+            this.currentTime = 0;
+            this.paused = true;
+            this.readyState = 4;
+            this.isConnected = true;
+        }
+        play() {
+            this.paused = false;
+            listeners.get('play')({ target: this });
+            return Promise.resolve();
+        }
+        pause() { this.paused = true; }
+    }
+    const all = selector => selector.split(', ').flatMap(s => elements.get(s) || []);
+    const context = {
+        location: { origin, pathname: '/th/home' },
+        document: {
+            querySelectorAll: all,
+            querySelector: s => all(s)[0],
+            addEventListener: (event, fn) => listeners.set(event, fn)
+        },
+        navigator: {}, HTMLAudioElement: Audio,
+        getComputedStyle: () => ({ visibility: 'visible' })
+    };
+    runInNewContext(script, context);
+    return { api: context.girlie, elements, Audio, listeners };
+}
+
+const button = 'button[data-testid="sign-in-button"]';
+const modal = 'iframe[src*="/includes/commerce/navigator"]';
+const visible = { getClientRects: () => [1] };
+
+test('no transport on account or third-party origins', () => {
+    assert.equal(page('https://idmsa.apple.com').api, undefined);
+    assert.equal(page('https://music.apple.com.example.org').api, undefined);
+});
+
+test('request sign-in once after the button is ready and leave the dialog to Apple', () => {
+    const { api, elements } = page();
+    let count = 0;
+    assert.equal(api.read(.7, true).status, 'unknown');
+    const sign = { ...visible, disabled: true, click: () => count++ };
+    elements.set(button, [sign]);
+    api.read(.7, true);
+    sign.disabled = false;
+    assert.equal(api.read(.7, false).status, 'guest');
+    assert.equal(count, 0);
+    assert.equal(api.read(.7, true).status, 'opening');
+    api.read(.7, true);
+    // The background sign-in button remains visible beneath the dialog.
+    elements.set(modal, [visible]);
+    assert.equal(api.read(.7, true).status, 'dialog');
+    assert.equal(count, 1);
+    elements.delete(modal);
+    elements.delete(button);
+    assert.equal(api.read(.7, false).status, 'unknown');
+    elements.set('a[href*="/library/songs"]', [visible]);
+    assert.equal(api.read(.7, true).status, 'account');
+    assert.equal(count, 1);
+});
+
+test('transport follows the new player after a preview, including seeks beyond 90s', () => {
+    const { api, elements, Audio, listeners } = page();
+    const demo = new Audio(90, false);
+    elements.set('audio', [demo]);
+    elements.set(button, [visible]);
+    demo.play();
+    assert.ok(api.read(.6, false).preview);
+    demo.pause();
+    elements.delete(button);
+    const song = new Audio(241, true);
+    elements.set('audio', [demo, song]);
+    song.play();
+    listeners.get('ended')({ target: demo });
+    api.control('seek', 125);
+    const result = api.read(.6, false);
+    assert.equal(result.position, 125);
+    assert.equal(result.duration, 241);
+    assert.equal(result.playing, true);
+    assert.equal(result.protectedAudio, true);
+    assert.equal(result.preview, false);
+    assert.equal(result.ended, false);
+    assert.equal(demo.currentTime, 0);
+    api.control('pause');
+    assert.ok(song.paused);
+});

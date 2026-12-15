@@ -4,13 +4,39 @@ The release was tested on CachyOS x86-64 with .NET SDK 10.0.405, Qt 6.12,
 Qt WebEngine 6.140 and FFmpeg 9.1. The managed tests run with warnings
 treated as errors. Run `./build.sh` to rebuild the native bridge and run them.
 
+## Apple Music sign-in and playback
+
+- Reproduced Qt’s WebAuthn capability check timing out on a secure test
+  page. The app-specific compatibility setting removed the unresponsive
+  capability. Verified that a named persistent profile was active before
+  loading Apple’s page.
+- With an active subscription, confirmed in-app sign-in and the listener’s
+  own songs in Apple Library. The player initially returned 90-second
+  previews in a different storefront. Loading the subscription storefront
+  produced protected songs over three minutes long. A 200-second track
+  played beyond three minutes.
+- Restarted from the installed desktop launcher with the same profile and
+  started another full-length song through the native Discover controls.
+  This verifies this configuration. Apple, account or browser changes may
+  affect results. Tests never require login information in this repository.
+- With a fresh, signed-out profile, selecting a catalog song brought up
+  Apple’s login with the selection retained. With previews explicitly
+  enabled, verified the selected ID, next song, seeking and pause.
+- Run `./tests/check-player.sh` with Node.js 22+, Qt Test, qmake6 and
+  dbus-run-session. It runs offline using disposable storage, simulated
+  MusicKit responses and the real QML player component. Tests cover
+  sign-out, superseded queue requests, storefront mismatch, invalid
+  responses, library metadata and switching from preview to protected audio.
+
+To repeat the subscriber check, sign in within Girlie, open Apple Library,
+and play a catalog song longer than three minutes. Check progress beyond
+90 seconds, restart and play from Discover. The chart region may differ from
+the account region. Keep previews off during this check.
+
 ## Desktop checks
 
 - Search and charts returned 50 Thai tracks each. A cached chart opened
   in a separate temporary profile. The player remained unloaded until requested.
-- Muted Apple Music previews played from song and album links. A multi-track
-  album test exercised track selection, previous, next, seek, pause, resume
-  and completion. A mismatched track ID did not start another song.
 - In the complete app, a manually queued song followed the first preview,
   two history entries appeared and the explicit queue emptied.
 - Checked favorites, playlist creation with a first song, queue reordering,
@@ -31,9 +57,9 @@ private desktop without physical audio output. The NAP project documents
 [CPU and GPU sample comparisons](https://github.com/novesce/nap/blob/main/VERIFICATION.md)
 and end-to-end timings. Listening quality still depends on the headphones and listener.
 
-## Remaining checks
+## Limits
 
-The preview checks did not use an Apple account. Subscriber sign-in,
-full-length protected playback and account-specific features still need
-an authorized listening test. No feature or performance comparison with
-other commercial players is claimed.
+The streaming checks used one Linux installation and an active subscription.
+They do not establish support for all regions, security keys, catalog items,
+or uploads without catalog matches. No feature or performance comparison
+with other commercial players is claimed.

@@ -32,14 +32,15 @@ Rectangle {
     }
 
     component Nav: Btn {
+        property string destination: text
         width: rail.width - 28
         height: rail.compact ? 36 : 41
         round: 11
         alignLeft: true
         iconSize: 19
-        active: rail.app.page === text
+        active: rail.app.page === destination
         tint: active ? rail.app.accent : "#ddd7e5"
-        onClicked: rail.app.navigate(text)
+        onClicked: rail.app.navigate(destination)
     }
 
     component Heading: Txt {
@@ -59,7 +60,7 @@ Rectangle {
         spacing: 2
         Nav { text: "Discover"; glyph: "compass" }
         Nav { text: "Top 50"; glyph: "chart" }
-        Nav { text: "Apple Music"; glyph: "music" }
+        Nav { text: "Apple Library"; destination: "Apple Music"; glyph: "music" }
         Nav { text: "Radio"; glyph: "radio" }
 
         Item { width: 1; height: rail.compact ? 6 : 15 }

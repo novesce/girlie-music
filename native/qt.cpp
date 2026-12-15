@@ -11,13 +11,17 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QtWebEngineCore/qtwebenginecoreglobal.h>
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#include <cstdlib>
 
 using Request = void (*)(const char *, const char *);
 
 class Host final : public QObject {
     Q_OBJECT
 public:
+    Q_PROPERTY(bool startSignIn MEMBER startSignIn CONSTANT)
+    bool startSignIn{};
     Request send;
     Mpris *mpris{};
     Q_INVOKABLE void request(const QString &action, const QString &args) {
@@ -46,6 +50,10 @@ signals:
 static QMutex guard;
 static Host *receiver;
 
+extern "C" int gm_chromium_major() {
+    return std::atoi(qWebEngineChromiumVersion());
+}
+
 extern "C" void gm_post(const char *action, const char *data, const char *error) {
     QMutexLocker lock(&guard);
     if (auto h = receiver) {
@@ -56,7 +64,7 @@ extern "C" void gm_post(const char *action, const char *data, const char *error)
     }
 }
 
-extern "C" int gm_run(Request callback, const char *flags) {
+extern "C" int gm_run(Request callback, const char *flags, int startSignIn) {
     if (*flags) qputenv("QTWEBENGINE_CHROMIUM_FLAGS", flags);
     int argc = 1;
     char name[] = "girlie-music";
@@ -71,6 +79,7 @@ extern "C" int gm_run(Request callback, const char *flags) {
     QQuickStyle::setStyle("Basic");
     Host h;
     h.send = callback;
+    h.startSignIn = startSignIn != 0;
     h.mpris = mpris_start([](const char *action, double value, void *p) {
         emit static_cast<Host *>(p)->control(QString::fromUtf8(action), value);
     }, &h);

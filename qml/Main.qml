@@ -34,6 +34,8 @@ ApplicationWindow {
         property bool rememberVolume: true
         property bool historyEnabled: true
         property bool autoplay: true
+        property bool allowPreviews: false
+        property bool restoreApple: false
         property string backend: "auto"
         property string keys: "{}"
         property string profiles: "[]"
@@ -49,7 +51,7 @@ ApplicationWindow {
     function defaults() {
         prefs.accent="#ffadd3"; prefs.scalePercent=100; prefs.compact=false
         prefs.showHero=true; prefs.showSide=true; prefs.rememberVolume=true; prefs.level=0.7
-        prefs.historyEnabled=true; prefs.autoplay=true; prefs.backend="auto"; prefs.keys="{}"
+        prefs.historyEnabled=true; prefs.autoplay=true; prefs.allowPreviews=false; prefs.backend="auto"; prefs.keys="{}"
         prefs.discordEnabled=false; prefs.discordLocal=false; prefs.discordArt=true; prefs.discordId="1582405750058254399"
         volume=0.7; repeatMode=0; shuffle=false
     }
@@ -92,7 +94,46 @@ ApplicationWindow {
     property string recorded: ""
     property bool session: false
     readonly property bool local: !!localInfo.url
-    readonly property bool webPage: page==="Apple Music" || page==="Radio"
+    readonly property bool webPage: page==="Account" || page==="Radio"
+    readonly property bool signedIn: !!apple?.authorized
+    readonly property bool signingIn: webPage && !!apple?.signingIn
+    readonly property bool accountReady: !!apple?.accountReady
+    property bool loginPending: false
+    property string returnPage: "Apple Music"
+    property var cloudSongs: []
+    property bool cloudLoading: false
+    property bool cloudMore: false
+    property string cloudError: ""
+    property int cloudOffset: 0
+    function fetchLibrary(more=false) {
+        if (!signedIn || !accountReady || cloudLoading) return
+        cloudLoading=true; cloudError=""
+        if (!more) cloudOffset=0
+        apple.library(cloudOffset)
+    }
+    function openAccount() {
+        page="Account"
+        if (!apple || !apple.currentUrl) browse("https://music.apple.com/"+prefs.market+"/home")
+    }
+    onSignedInChanged: {
+        if (!signedIn) {
+            if (accountReady) prefs.restoreApple=false
+            cloudSongs=[]; cloudMore=false; cloudError=""; cloudLoading=false; cloudOffset=0
+        } else {
+            prefs.restoreApple=true
+            Qt.callLater(completeLogin)
+        }
+    }
+    onAccountReadyChanged: if (accountReady && signedIn) Qt.callLater(completeLogin)
+    function completeLogin() {
+        if (!signedIn || !accountReady || signingIn) return
+        if (loginPending && page==="Account") {
+            loginPending=false
+            navigate(returnPage)
+            if (session && selected.id && !playing) playTrack(selected)
+        } else if (page==="Apple Music" && !cloudSongs.length) fetchLibrary()
+    }
+    onSigningInChanged: if (!signingIn && signedIn) Qt.callLater(completeLogin)
     readonly property var apple: browser.item
     readonly property var current: local ? {title:localInfo.title,artist:"NAP  •  "+localInfo.format,artwork:"",id:""} :
         (apple && apple.track.title ? apple.track : selected)
@@ -117,7 +158,13 @@ ApplicationWindow {
     function navigate(name) {
         if (mini) toggleMini()
         pane.forceActiveFocus()
+        if (name!=="Account") loginPending=false
         page=name
+        if (name==="Apple Music") {
+            browser.active=true
+            apple.ensurePlayer()
+            if (signedIn && !cloudSongs.length) fetchLibrary()
+        }
         if (name==="Audio") send("napStatus")
         if (webPage) {
             if (rendering) cancelRender()
@@ -126,10 +173,23 @@ ApplicationWindow {
                 browse("https://music.apple.com/"+prefs.market+(name==="Radio"?"/radio":"/home"))
         }
     }
+    function signIn() {
+        if (mini) toggleMini()
+        if (rendering) cancelRender()
+        if (local) releaseLocal()
+        if (signedIn) { navigate("Apple Music"); return }
+        returnPage=session && selected.id && !webPage ? page : "Apple Music"
+        loginPending=true
+        page="Account"
+        if (!apple || (!apple.currentUrl && !apple.loading)) {
+            // Apple's regional login page opens its own commerce sheet.
+            browse("https://music.apple.com/"+prefs.market+"/login")
+        } else apple.signIn()
+    }
     function browse(url) {
         if (rendering) cancelRender()
         if (local) releaseLocal()
-        if (!webPage) page="Apple Music"
+        if (!webPage) page="Account"
         browser.active=true; selected={}; session=false; send("reset")
         apple.browse(url)
     }
@@ -149,7 +209,7 @@ ApplicationWindow {
     function playFrom(list,index) {
         if (rendering) { toast("Cancel the local render first."); return }
         if (!list[index]) return
-        if (current.id===list[index].id && duration>0 && list===charts) { toggle(); return }
+        if (current.id===list[index].id && duration>0 && list===charts && (playing || !apple?.preview)) { toggle(); return }
         send("select",{tracks:list,index:index})
     }
     function playQueued(i) {
@@ -239,6 +299,13 @@ ApplicationWindow {
     Component.onCompleted: {
         volume=prefs.rememberVolume?prefs.level:0.7
         report(); send("library"); send("napStatus"); fetch(false)
+        if (host.startSignIn) {
+            showMaximized()
+            Qt.callLater(signIn)
+        } else if (prefs.restoreApple) {
+            browser.active=true
+            apple.ensurePlayer()
+        }
     }
     Connections {
         target: host
@@ -306,7 +373,7 @@ ApplicationWindow {
         {id:"shuffle", name:"Toggle shuffle",key:"Ctrl+S"},
         {id:"repeat", name:"Cycle repeat mode",key:"Ctrl+R"},
         {id:"sound", name:"NAP audio settings",key:"Ctrl+E"},
-        {id:"web", name:"Open Apple Music player",key:"Ctrl+1"},
+        {id:"web", name:"Open Apple Library",key:"Ctrl+1"},
         {id:"home", name:"Discover",key:"Ctrl+2"},
         {id:"favorites", name:"Favorites",key:"Ctrl+3"},
         {id:"history", name:"Listening history",key:"Ctrl+4"},
@@ -360,7 +427,8 @@ ApplicationWindow {
         delegate: Shortcut {
             required property var modelData
             sequence: win.keyFor(modelData.id)
-            enabled: !win.editingKey && !editor.visible && !question.visible && !commands.visible &&
+            enabled: !libraryPage.item?.filtering && !win.editingKey && !editor.visible && !question.visible && !commands.visible &&
+                (!win.apple?.signingIn || !win.webPage) &&
                 (!win.webPage || ["commands","find","home","settings"].includes(modelData.id)) &&
                 (!searchBox.activeFocus || modelData.id==="find" || modelData.id==="commands")
             onActivated: win.command(modelData.id)
@@ -403,11 +471,22 @@ ApplicationWindow {
                 Btn { glyph: "globe"; text: win.prefs.market.toUpperCase(); hint: win.marketName+" storefront"; onClicked: marketsMenu.showAt(this) }
                 Btn { glyph: "command"; hint: "Commands  "+win.keyFor("commands"); onClicked: win.command("commands") }
                 Btn { glyph: "settings"; hint: "Preferences"; active: win.page==="Preferences"; onClicked: win.navigate("Preferences") }
-                Btn { glyph: "user"; text: "Account"; hint: "Apple Music sign-in and library"; base: "#282331"; onClicked: win.navigate("Apple Music") }
+                Btn {
+                    glyph: "user"
+                    readonly property bool known: win.signedIn
+                    text: known ? "Apple Library" : win.signingIn ? "Signing in…" : "Sign in"
+                    hint: known ? "Open your Apple Music library" : "Sign in with Apple Music for full songs"
+                    primary: !!win.apple?.preview && !win.apple?.signingIn
+                    onClicked: known ? win.navigate("Apple Music") : win.signIn()
+                }
             }
             Item {
                 anchors { top: tools.bottom; bottom: parent.bottom; left: parent.left; right: parent.right }
-                Explore { id: explore; anchors.fill: parent; app: win; visible: !win.webPage && !audio.visible && !settings.visible }
+                Explore { id: explore; anchors.fill: parent; app: win; visible: !win.webPage && !audio.visible && !settings.visible && !libraryPage.visible }
+                Loader {
+                    id: libraryPage; anchors.fill: parent; active: win.page==="Apple Music"
+                    visible: active; sourceComponent: LibraryPage { app: win }
+                }
                 Loader {
                     id: audio; anchors.fill: parent; active: win.page==="Audio" || win.page==="Local Atmos"
                     visible: active; sourceComponent: AudioPage { app: win }
@@ -418,11 +497,21 @@ ApplicationWindow {
                 }
                 RowLayout {
                     id: webtools; visible: win.webPage; width: parent.width; height: 42
-                    Btn { glyph: "left"; hint: "Back"; onClicked: win.apple.goBack() }
+                    Btn { glyph: "left"; text: "Back to Girlie"; onClicked: win.navigate(win.loginPending ? win.returnPage : "Apple Music") }
                     Btn { glyph: "reload"; hint: "Reload"; onClicked: win.apple.reload() }
-                    Txt { text: "Apple Music"; strong: true; px: 17; Layout.fillWidth: true }
+                    Txt {
+                        text: win.apple?.signingIn ? "Sign in on Apple’s page" :
+                              win.apple?.preview ? "Preview" : "Apple Music"
+                        strong: true; px: 16; Layout.fillWidth: true
+                    }
+                    Btn {
+                        text: "Retry song"; glyph: "play"; solid: true; primary: true
+                        visible: !!win.selected.id && !win.playing && !win.apple?.signingIn && !win.apple?.loading
+                        hint: "Reload the selected song with your current Apple Music session"
+                        onClicked: win.playTrack(win.selected)
+                    }
                     Btn { text: "Home"; onClicked: win.browse("https://music.apple.com/"+win.prefs.market+"/home") }
-                    Btn { text: "Library"; onClicked: win.browse("https://music.apple.com/"+win.prefs.market+"/library/songs") }
+                    Btn { text: "Library"; onClicked: win.navigate("Apple Music") }
                     Btn { text: "Radio"; onClicked: win.navigate("Radio") }
                 }
                 Loader {
@@ -430,7 +519,20 @@ ApplicationWindow {
                     anchors { top: webtools.bottom; left: parent.left; bottom: parent.bottom; right: parent.right; topMargin: 10 }
                     sourceComponent: ApplePlayer {
                         volume: win.volume
-                        onNeedsAttention: msg => { if (win.mini) win.toggleMini(); win.page="Apple Music"; win.toast(msg) }
+                        market: win.prefs.market
+                        allowPreviews: win.prefs.allowPreviews
+                        onLoginRequired: win.signIn()
+                        onLibraryResult: result => {
+                            win.cloudLoading=false
+                            if (!win.signedIn) return
+                            win.cloudError=result.error || ""
+                            if (result.songs) {
+                                win.cloudSongs=win.cloudOffset ? win.cloudSongs.concat(result.songs) : result.songs
+                                win.cloudOffset+=50
+                                win.cloudMore=result.more
+                            }
+                        }
+                        onNeedsAttention: msg => win.toast(msg)
                         onIssue: msg => win.toast(msg)
                         onFinished: if (win.session || win.db.queue.length) win.advance(false,true)
                     }

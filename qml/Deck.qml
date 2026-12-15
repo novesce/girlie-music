@@ -27,6 +27,7 @@ Rectangle {
                 Txt { visible: !!text; width: parent.width; color: deck.app.accent; px: 11; strong: true
                     text: deck.app.local ? "Binaural  ·  "+String(deck.app.localInfo.backend||"").toUpperCase()
                           : deck.app.apple?.preview && deck.app.current.title ? "Apple Music preview" :
+                            deck.app.apple?.protectedAudio && deck.app.playing ? "Apple Music" :
                             deck.app.apple?.loading ? "Loading Apple Music…" : "" }
             }
             Btn { visible: !deck.app.mini && !!deck.app.current.id; glyph: "heart"; solid: deck.app.liked(deck.app.current)

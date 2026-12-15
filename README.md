@@ -1,13 +1,14 @@
 # Girlie Music
 
 Girlie Music is an independent Apple Music desktop client for Linux. Search
-the catalog, play a song through Apple’s web player, queue the next one and
+the catalog, open your Apple Music library, queue songs and
 control playback from KDE. Use [NAP](https://github.com/novesce/nap) for
 live stereo processing or render a local Atmos track for headphones.
 
 The application core is C# on .NET 10. Qt Quick supplies the interface and
-Qt WebEngine hosts Apple Music. A small native bridge connects Qt and Linux
-media controls to the app. The separate NAP renderer is written in Rust.
+Qt WebEngine hosts Apple’s MusicKit player behind the desktop controls.
+A small native bridge connects Qt and Linux media controls to the app.
+The separate NAP renderer is written in Rust.
 
 ## Install on Arch Linux or CachyOS
 
@@ -30,15 +31,30 @@ intended appearance, install Adwaita Sans and fonts for your preferred languages
 
 ### Apple Music
 
-Press **Ctrl+K** and enter a song, artist or music.apple.com link. The
-storefront button starts at **TH**. Changing it selects the charts and
-search region. Your Apple account controls the storefront used by the web player.
+1. Click **Sign in** in Girlie Music, or start with
+   `~/.local/bin/girlie-music --sign-in`. Use the Apple Account with an
+   active Apple Music subscription. Enter your details and complete
+   verification only in Apple’s form inside Girlie. A login in Firefox or
+   another app belongs to a separate session.
+2. Open **Apple Library** to see your songs. You can filter the loaded
+   songs or load the next 50. An upload without a matching catalog ID
+   appears dimmed. Girlie reads songs on demand and clears this view on
+   sign-out. Local favorites, playlists, queue and history are separate.
+3. Play from **Discover**, **Apple Library**, a playlist or **Search**
+   (**Ctrl+K**). Use the desktop controls for playback. The web view is
+   visible for Apple’s account pages, radio and explicitly opened links.
 
-Open **Account** and sign in on Apple’s page for subscriber features.
-The Apple Music page also gives you access to the web library and radio.
-Availability depends on your account, region and browser support. Girlie
-Music shows when the player reports a preview. If Apple changes its web
-controls or needs a click, use the visible player to continue.
+The **TH** button selects a region for charts and search. The playback
+engine checks the [storefront tied to your subscription](https://developer.apple.com/documentation/applemusicapi/get-a-user%27s-storefront)
+and switches its player to that region when needed. This leaves both
+your chart choice and your Apple Account country unchanged. Apple can
+still limit availability for individual songs.
+
+Catalog previews are off by default. Turn on **Preferences → Playback →
+Allow Apple Music previews** to hear samples without a subscription.
+If full songs are unavailable, check your Apple Library, subscription and
+Widevine installation. Click **Account** in Apple Library to manage the
+Apple session.
 
 Streaming needs a Qt WebEngine build with AAC support. Protected playback
 may also need a compatible, separately installed Widevine CDM. See the
@@ -50,10 +66,17 @@ Vivaldi component directories. To specify a local installation, run
 GIRLIE_WIDEVINE=/absolute/path/to/libwidevinecdm.so ~/.local/bin/girlie-music
 ```
 
-No CDM, account credentials or media files are distributed with the app.
-The web player uses its own persistent Qt WebEngine profile. A subscription
-does not guarantee playback in every embedded browser. Full subscriber
-playback has not yet been verified.
+Girlie uses a persistent Qt WebEngine profile. The project ships no CDM,
+Apple credentials or audio. Streaming depends on Apple's MusicKit instance
+and browser support. Changes to Apple's player may affect compatibility.
+
+On Qt WebEngine builds based on Chromium 134 through 140, a
+[WebAuthn capability check can hang after email entry](https://github.com/qutebrowser/qutebrowser/issues/8930).
+Girlie uses Apple's password flow on those versions. This disables
+passkeys and hardware security keys inside Girlie only. Apple still
+controls verification. To try the engine’s normal WebAuthn support, run
+`GIRLIE_WEBAUTHN=1 ~/.local/bin/girlie-music --sign-in`. On other
+versions, set `GIRLIE_WEBAUTHN=0` to opt into the workaround.
 
 ## Make it yours
 
@@ -140,9 +163,10 @@ temporary local render on a normal exit.
 ./build.sh
 ./install.sh --no-build
 dotnet run --project tests/Tests.csproj -c Release
+./tests/check-player.sh  # also requires Node.js 22+ and qmltestrunner
 ```
 
-The test suite uses synthetic catalog replies, local temporary storage,
+The test suite uses synthetic catalog and MusicKit replies, disposable profiles,
 mock NAP commands and an isolated Discord socket. See [verification](VERIFICATION.md)
 for the additional integration checks.
 
