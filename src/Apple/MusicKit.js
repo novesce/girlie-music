@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Run only on the top-level Apple Music player, in the same world as its
-// public MusicKit instance. Never transfer credentials or player objects.
-const setup = `(() => {
-    if (location.origin !== 'https://music.apple.com') return false;
+// Keep queue operations on the same MusicKit instance. Only report playback status.
+(() => {
+    if (location.origin !== 'https://music.apple.com' || (typeof window !== 'undefined' && window.top !== window)) return false;
+    if (globalThis.girlieKit) return true;
     let pending = null, last = 0, busy = false, phase = 'idle';
     const instance = () => {
         try { return globalThis.MusicKit?.getInstance?.(); }
@@ -79,7 +79,12 @@ const setup = `(() => {
                 pending = {serial, id, previews};
                 pump();
             }
-            return {authorized: m.isAuthorized, phase, serial: last, storefront};
+            // MediaSession titles may be translated after a storefront change.
+            // Use only a numeric catalog ID to match the original selection.
+            const item = m.nowPlayingItem;
+            const current = String(item?.attributes?.playParams?.catalogId ?? item?.id ?? '');
+            const catalogId = /^[1-9][0-9]{0,19}$/.test(current) ? current : '';
+            return {authorized: m.isAuthorized, phase, serial: last, storefront, catalogId};
         },
         cancel() {
             pending = null;
@@ -88,4 +93,4 @@ const setup = `(() => {
         }
     };
     return true;
-})()`
+})()

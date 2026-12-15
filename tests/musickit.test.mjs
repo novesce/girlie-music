@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 
-const setup = runInNewContext(readFileSync(new URL('../qml/MusicKit.js', import.meta.url), 'utf8') + '\nsetup');
+const setup = readFileSync(new URL('../src/Apple/MusicKit.js', import.meta.url), 'utf8');
 function fixture(origin = 'https://music.apple.com') {
     const calls = [];
     const kit = {
@@ -123,4 +123,31 @@ test('storefront checks are cached until sign-out and never navigate to an inval
     assert.equal(lookups, 2);
     assert.equal(api.read(3, '3', false).phase, 'storeError');
     assert(!calls.includes('queue 3'));
+});
+
+test('reattaching to the same document does not restart an active queue', async () => {
+    const kit = {
+        isAuthorized: true, storefrontId: 'us',
+        api: { music: async () => ({ data: { data: [{ id: 'us' }] } }) },
+        setQueue: async () => {}, play: async () => {}
+    };
+    const page = { location: { origin: 'https://music.apple.com' }, MusicKit: { getInstance: () => kit } };
+    assert.equal(runInNewContext(setup, page), true);
+    page.girlieKit.read(5, '123', false);
+    await setImmediate();
+    assert.equal(runInNewContext(setup, page), true);
+    assert.equal(page.girlieKit.read(5, '123', false).phase, 'started');
+    const frame = { location: page.location, window: { top: {} } };
+    assert.equal(runInNewContext(setup, frame), false);
+    assert.equal(frame.girlieKit, undefined);
+});
+
+test('only the public catalog ID crosses back when titles differ by region', () => {
+    const { api, kit } = fixture();
+    kit.nowPlayingItem = { id: 'i.library-item', attributes: { playParams: { catalogId: '6816859318' } } };
+    assert.equal(api.read(1, '', false).catalogId, '6816859318');
+    kit.nowPlayingItem = { id: '123' };
+    assert.equal(api.read(1, '', false).catalogId, '123');
+    kit.nowPlayingItem = { id: 'i.library-item' };
+    assert.equal(api.read(1, '', false).catalogId, '');
 });

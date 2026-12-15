@@ -8,12 +8,16 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <DebuggerSupport>false</DebuggerSupport>
     <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/*.cs" />
+    <EmbeddedResource Include="src/Apple/*.js" />
+    <EmbeddedResource Include="assets/girlie-music.png" />
     <InternalsVisibleTo Include="Tests"/>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.23" />
+    <PackageReference Include="Tmds.DBus" Version="0.95.2" />
   </ItemGroup>
 </Project>

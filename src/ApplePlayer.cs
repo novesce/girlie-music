@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace GirlieMusic;
+
+internal interface IMusicSurface : IAsyncDisposable
+{
+    bool IsOpen { get; }
+    event Action? DocumentChanged;
+    Task Navigate(string url);
+    Task<JsonNode?> Evaluate(string script, bool isolated = false);
+    Task Show();
+    Task Hide();
+}
+
+// All state below belongs to the desktop UI thread. The guest player's sign-in
+// form, session and protected audio stay inside Apple's page in MusicSurface.
+internal sealed class ApplePlayer : IAsyncDisposable
+{
+    private static readonly string Kit = Script("MusicKit");
+    private static readonly string Transport = Script("Transport");
+    private static readonly string LibraryScript = Script("Library");
+    private static string Script(string name)
+    {
+        var type = typeof(ApplePlayer);
+        using var input = type.Assembly.GetManifestResourceStream($"{type.Namespace}.src.Apple.{name}.js")
+            ?? throw new InvalidOperationException("Missing Apple Music player resource.");
+        using var reader = new StreamReader(input);
+        return reader.ReadToEnd();
+    }
+
+    private readonly IMusicSurface surface;
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly SemaphoreSlim wake = new(0, 1);
+    private readonly SemaphoreSlim navigation = new(1);
+    private SynchronizationContext? ui;
+    private Task? poller;
+    private bool active, navigating, attached, checkedSession, requestedLogin;
+    private bool pending, resumeAfterLogin, changedStore, fetching, startingLibrary;
+    private int document, serial, librarySerial;
+    private long checkBy, loginBy, playBy, fetchBy, grace, lastRead;
+    private double volume = 0.7;
+    private static long Now => Environment.TickCount64;
+
+    public string Market { get; set; } = "th";
+    public bool AllowPreviews { get; set; }
+    public bool Authorized { get; private set; }
+    public bool SigningIn => !Authorized && (requestedLogin || AccountStatus == "dialog");
+    public bool Checking => active && (!checkedSession || Now < grace) && !Authorized;
+    public bool Loading => pending;
+    public bool Playing { get; private set; }
+    public bool Preview { get; private set; }
+    public bool ProtectedAudio { get; private set; }
+    public double Position { get; private set; }
+    public double Duration { get; private set; }
+    public string AccountStatus { get; private set; } = "unknown";
+    public string SessionError { get; private set; } = "";
+    public JsonObject Track { get; private set; } = new();
+    public double Volume
+    {
+        get => volume;
+        set
+        {
+            double next = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
+            if (volume == next) return;
+            volume = next;
+            Wake();
+        }
+    }
+
+    public event Action? Changed, Finished, LoginRequired;
+    public event Action<string>? Issue;
+    public event Action<JsonObject>? LibraryResult;
+
+    public ApplePlayer() : this(new MusicSurface()) { }
+    internal ApplePlayer(IMusicSurface surface)
+    {
+        this.surface = surface;
+        surface.DocumentChanged += DocumentChanged;
+    }
+    private static bool Country(string value) => value.Length == 2 && value.All(char.IsAsciiLetterLower);
+    private string Home => $"https://music.apple.com/{(Country(Market) ? Market : "us")}/home";
+    private static string Text(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
+    private static string Number(double d) => d.ToString("R", CultureInfo.InvariantCulture);
+    private static string Bool(bool b) => b ? "true" : "false";
+
+    // Polling the browser must not re-render the deck, publish presence or
+    // notify desktop media controls when the user has paused the player.
+    private readonly record struct Snapshot(JsonObject Track, double Position, double Duration, bool Playing,
+        bool Preview, bool Protected, bool Loading, bool Checking, bool Authorized, bool SigningIn,
+        string AccountStatus, string SessionError);
+    private Snapshot previous;
+    private void Publish()
+    {
+        var next = new Snapshot(Track, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
+            Checking, Authorized, SigningIn, AccountStatus, SessionError);
+        if (next == previous || lifetime.IsCancellationRequested) return;
+        previous = next;
+        Changed?.Invoke();
+    }
+
+    private void Wake()
+    {
+        if (active && wake.CurrentCount == 0) wake.Release();
+    }
+
+    private void DocumentChanged()
+    {
+        if (ui != null && ui != SynchronizationContext.Current)
+            ui.Post(_ => ResetDocument(), null);
+        else ResetDocument();
+    }
+
+    private void ResetDocument()
+    {
+        if (!active || lifetime.IsCancellationRequested) return;
+        document++;
+        attached = checkedSession = Playing = Preview = ProtectedAudio = false;
+        AccountStatus = "unknown";
+        lastRead = Now;
+        checkBy = lastRead + 30000;
+        grace = 0;
+        CancelLibrary();
+        Wake();
+    }
+
+    private async Task Open(string url, bool ensure = false)
+    {
+        ui ??= SynchronizationContext.Current;
+        await navigation.WaitAsync();
+        try
+        {
+            if (lifetime.IsCancellationRequested || (ensure && active && surface.IsOpen)) return;
+            navigating = active = true;
+            Authorized = false;
+            SessionError = "";
+            ResetDocument();
+            Publish();
+            try
+            {
+                await surface.Navigate(url).WaitAsync(TimeSpan.FromSeconds(35), lifetime.Token);
+                poller ??= Poll();
+            }
+            catch (Exception)
+            {
+                if (!lifetime.IsCancellationRequested)
+                    Fail("Apple Music couldn’t open. Check your connection and browser installation, then retry.");
+            }
+        }
+        finally
+        {
+            navigating = false;
+            navigation.Release();
+            Wake();
+        }
+    }
+
+    public Task EnsurePlayer() => Open(Home, ensure: true);
+    public async Task Browse(string url)
+    {
+        if (!MusicSurface.IsMusic(url))
+        {
+            Issue?.Invoke("Choose a secure music.apple.com link.");
+            return;
+        }
+        await Stop();
+        await Open(url);
+        if (active) await Show();
+    }
+
+    public async Task SignIn()
+    {
+        await EnsurePlayer();
+        if (!active || Authorized) return;
+        requestedLogin = true;
+        loginBy = Now + 30000;
+        Publish();
+        await Show();
+        Wake();
+    }
+
+    public async Task Retry()
+    {
+        await Open(Home);
+        if (active) await SignIn();
+    }
+    public async Task Show()
+    {
+        await EnsurePlayer();
+        if (!active) return;
+        try { await surface.Show(); }
+        catch (Exception) { Fail("Couldn’t show the Apple Music window. Try again."); }
+    }
+    public async Task Hide()
+    {
+        requestedLogin = false;
+        if (!surface.IsOpen) return;
+        try { await surface.Hide(); }
+        catch (Exception) { Issue?.Invoke("Couldn’t hide the Apple Music window."); }
+    }
+
+    public async Task PlayTrack(JsonObject song)
+    {
+        var id = song["id"]?.ToString() ?? "";
+        if (id.Length is < 1 or > 20 || id[0] == '0' || !id.All(char.IsAsciiDigit))
+        {
+            Issue?.Invoke("Choose a song from Apple Music with a catalog ID.");
+            return;
+        }
+        serial++;
+        changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
+        Position = Duration = 0;
+        Track = song;
+        pending = true;
+        playBy = Now + 30000;
+        Publish();
+        await EnsurePlayer();
+        Wake();
+    }
+
+    public async Task Library(int offset)
+    {
+        if (!Authorized || !attached || offset < 0)
+        {
+            LibraryResult?.Invoke(new() { ["error"] = "Sign in to load your Apple Music songs." });
+            return;
+        }
+        int request = ++librarySerial;
+        startingLibrary = true;
+        fetching = false;
+        try
+        {
+            var ok = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) + ")");
+            if (request != librarySerial) return;
+            if ((bool?)ok == true && Authorized && attached)
+            {
+                startingLibrary = false;
+                fetching = true;
+                fetchBy = Now + 18000;
+                Wake();
+                return;
+            }
+        }
+        catch (Exception) { }
+        if (request == librarySerial) CancelLibrary();
+    }
+    private void CancelLibrary()
+    {
+        librarySerial++;
+        if (!fetching && !startingLibrary) return;
+        fetching = startingLibrary = false;
+        LibraryResult?.Invoke(new() { ["error"] = "Couldn’t load Apple Music songs. Try again." });
+    }
+
+    private async Task Control(string command, double value = 0)
+    {
+        if (!attached || lifetime.IsCancellationRequested) return;
+        try
+        {
+            var ok = await surface.Evaluate($"globalThis.girlie?.control('{command}',{Number(value)})", true);
+            if ((bool?)ok != true && command != "pause") Issue?.Invoke("Apple Music is not ready. Choose a song first.");
+        }
+        catch (Exception) { if (command != "pause") Issue?.Invoke("Apple Music is unavailable. Try again."); }
+        Wake();
+    }
+
+    public async Task Pause()
+    {
+        int selection = ++serial;
+        bool cancel = pending;
+        pending = resumeAfterLogin = false;
+        if (cancel && attached)
+        {
+            try { await surface.Evaluate("globalThis.girlieKit?.cancel()"); }
+            catch (Exception) { }
+        }
+        if (selection == serial) await Control("pause");
+        if (selection != serial) return;
+        Playing = false;
+        Publish();
+    }
+    public async Task Stop()
+    {
+        await Pause();
+        if (pending) return;
+        Track = new();
+        Duration = Position = 0;
+        Preview = ProtectedAudio = false;
+        Publish();
+    }
+    public Task Toggle() => pending || (Playing && surface.IsOpen) ? Pause() :
+        attached && surface.IsOpen && Duration > 0 && (!Preview || AllowPreviews)
+            ? Control("toggle") : PlayTrack(Track);
+    public Task Next() => Control("next");
+    public Task Previous() => Control("previous");
+    public Task Seek(double seconds) => double.IsFinite(seconds) ? Control("seek", Math.Max(0, seconds)) : Task.CompletedTask;
+
+    private void Fail(string message)
+    {
+        if (lifetime.IsCancellationRequested) return;
+        serial++;
+        document++;
+        active = attached = requestedLogin = pending = resumeAfterLogin = Playing = Authorized = false;
+        Position = Duration = 0;
+        ProtectedAudio = Preview = false;
+        AccountStatus = "unknown";
+        SessionError = message;
+        CancelLibrary();
+        Publish();
+        Issue?.Invoke(message);
+    }
+
+    private async Task Poll()
+    {
+        var token = lifetime.Token;
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                if (active && !navigating)
+                {
+                    if (!surface.IsOpen) Fail("The Apple Music player closed. Open Apple Library to reconnect.");
+                    else if ((!checkedSession && Now >= checkBy) || Now - lastRead > 30000)
+                        Fail("Apple Music took too long to respond. Check the connection and retry.");
+                    else
+                    {
+                        if (requestedLogin && Now >= loginBy)
+                        {
+                            requestedLogin = false;
+                            Issue?.Invoke("Use Sign In on Apple’s page or retry sign-in.");
+                        }
+                        if (pending && Now >= playBy)
+                        {
+                            await Pause();
+                            Issue?.Invoke("Apple Music didn’t start. Check your connection or sign in again.");
+                        }
+                        if (fetching && Now >= fetchBy) CancelLibrary();
+                        try { await ReadPlayer(); }
+                        // Navigating or refreshing a player replaces the document and
+                        // both script contexts. Wait for the next document to settle.
+                        catch (Exception) { attached = false; }
+                    }
+                }
+                var delay = !active ? Timeout.Infinite :
+                    Checking || pending || requestedLogin || fetching ? 300 : Playing || SigningIn ? 500 : 1500;
+                await wake.WaitAsync(delay, token);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task ReadPlayer()
+    {
+        int doc = document, selection = serial;
+        bool Stale() => doc != document || selection != serial || lifetime.IsCancellationRequested;
+        if (!attached)
+        {
+            if ((bool?)await surface.Evaluate(Kit) != true || Stale()) return;
+            if ((bool?)await surface.Evaluate(Transport, true) != true || Stale()) return;
+            attached = true;
+        }
+
+        bool click = requestedLogin && !Authorized && !Checking;
+        var info = await surface.Evaluate($"globalThis.girlie?.read({Number(volume)},{Bool(click)})", true);
+        if (Stale()) return;
+        if (info is not JsonObject media) { attached = false; return; }
+        AccountStatus = Text(media["status"]);
+        if (AccountStatus == "dialog") requestedLogin = false;
+        bool ready = Authorized || AllowPreviews || (!Checking && AccountStatus == "guest");
+        var id = pending && !SigningIn && ready ? Track["id"]?.ToString() ?? "" : "";
+        var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{JsonSerializer.Serialize(id)},{Bool(AllowPreviews)})");
+        if (Stale() || kit is not JsonObject status) return;
+        lastRead = Now;
+        Authorized = (bool?)status["authorized"] == true;
+        // A restored player can briefly report guest status. Avoid opening
+        // a second sign-in sheet or trying a sample during that interval.
+        if (!checkedSession && !Authorized) grace = Now + 1800;
+        checkedSession = true;
+        if (Authorized)
+        {
+            requestedLogin = false;
+            grace = 0;
+            if (resumeAfterLogin)
+            {
+                resumeAfterLogin = false;
+                pending = true;
+                serial++;
+                playBy = Now + 30000;
+                Wake();
+            }
+        }
+        if (fetching)
+        {
+            if (!Authorized) CancelLibrary();
+            else
+            {
+                var request = librarySerial;
+                var response = await surface.Evaluate("globalThis.girlieLibrary");
+                if (Stale()) return;
+                if (request == librarySerial && response is JsonObject result)
+                {
+                    fetching = false;
+                    LibraryResult?.Invoke(result);
+                }
+            }
+        }
+
+        if (pending)
+        {
+            Publish();
+            if (Stale()) return;
+            var phase = (int?)status["serial"] == selection ? Text(status["phase"]) : "";
+            if (!Authorized && (phase == "guest" || SigningIn))
+            {
+                pending = false;
+                resumeAfterLogin = true;
+                Publish();
+                LoginRequired?.Invoke();
+                return;
+            }
+            if (phase == "storefront")
+            {
+                var store = Text(status["storefront"]);
+                if (changedStore || !Country(store))
+                {
+                    pending = false;
+                    Publish();
+                    Issue?.Invoke("Couldn’t open your subscription’s storefront. Try again.");
+                    return;
+                }
+                changedStore = true;
+                playBy = Now + 30000;
+                await Open($"https://music.apple.com/{store}/home");
+                return;
+            }
+            if (phase is "failed" or "storeError")
+            {
+                pending = false;
+                Publish();
+                Issue?.Invoke(phase == "storeError" ? "Couldn’t check your Apple Music storefront. Try again."
+                    : "Apple Music couldn’t start this song. Check your subscription and storefront.");
+                return;
+            }
+            if (phase != "started" || (bool?)media["playing"] != true) return;
+            pending = false;
+            media["ended"] = false;
+        }
+        if (resumeAfterLogin) { Publish(); return; }
+        await ApplyMedia(media, Text(status["catalogId"]));
+    }
+
+    private async Task ApplyMedia(JsonObject media, string catalogId)
+    {
+        if (Track.Count == 0 && !Playing && (bool?)media["playing"] != true)
+        {
+            Publish();
+            return;
+        }
+        ProtectedAudio = (bool?)media["protectedAudio"] == true;
+        Preview = !ProtectedAudio && (bool?)media["preview"] == true;
+        Position = (double?)media["position"] ?? 0;
+        Duration = (double?)media["duration"] ?? 0;
+        Playing = (bool?)media["playing"] == true;
+        if (Playing && Preview && !AllowPreviews && Track["id"] != null)
+        {
+            await Pause();
+            Issue?.Invoke("Apple Music is offering a preview. Check your subscription or choose another track.");
+            return;
+        }
+        var title = Text(media["title"]);
+        bool selected = catalogId.Length > 0 && catalogId == Track["id"]?.ToString();
+        if (!selected && title.Length > 0 && title != Text(Track["title"]))
+        {
+            var art = Text(media["artwork"]);
+            if (!Uri.TryCreate(art, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+                !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
+                !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) art = "";
+            Track = new()
+            {
+                ["id"] = "",
+                ["title"] = title,
+                ["artist"] = Text(media["artist"]),
+                ["album"] = Text(media["album"]),
+                ["artwork"] = art,
+                ["url"] = Home,
+                ["duration"] = Duration
+            };
+        }
+        Publish();
+        if ((bool?)media["blocked"] == true) Issue?.Invoke("Press Play again to continue.");
+        if ((bool?)media["ended"] == true && !SigningIn) Finished?.Invoke();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        surface.DocumentChanged -= DocumentChanged;
+        lifetime.Cancel();
+        await surface.DisposeAsync();
+        if (poller != null) await poller;
+        lifetime.Dispose();
+    }
+}

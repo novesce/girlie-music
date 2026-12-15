@@ -6,8 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
-const qml = readFileSync(new URL('../qml/ApplePlayer.qml', import.meta.url), 'utf8');
-const script = qml.match(/readonly property string transport: `([\s\S]*?)`/)[1];
+const script = readFileSync(new URL('../src/Apple/Transport.js', import.meta.url), 'utf8');
 
 function page(origin = 'https://music.apple.com') {
     const elements = new Map();
@@ -100,4 +99,21 @@ test('transport follows the new player after a preview, including seeks beyond 9
     assert.equal(demo.currentTime, 0);
     api.control('pause');
     assert.ok(song.paused);
+});
+
+test('a child frame cannot host the transport even on the music origin', () => {
+    const frame = { location: { origin: 'https://music.apple.com' }, window: { top: {} } };
+    assert.equal(runInNewContext(script, frame), false);
+    assert.equal(frame.girlie, undefined);
+});
+
+test('reconnecting does not duplicate event handlers or lose the playing element', () => {
+    let listeners = 0;
+    const frame = { location: { origin: 'https://music.apple.com' },
+        document: { addEventListener: () => ++listeners } };
+    assert.equal(runInNewContext(script, frame), true);
+    const api = frame.girlie;
+    assert.equal(runInNewContext(script, frame), true);
+    assert.equal(frame.girlie, api);
+    assert.equal(listeners, 2);
 });

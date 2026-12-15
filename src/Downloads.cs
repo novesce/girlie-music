@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
@@ -44,10 +46,66 @@ internal sealed class Downloads
         else Directory.CreateDirectory(directory);
     }
 
+    // Keep associations outside the audio. Only the catalog ID and a fingerprint
+    // of the local filename, size and timestamp belong in the private index.
+    private string IndexPath => Path.Combine(folder, ".girlie-tracks.json");
+    private const int MaxIndexBytes = 4 * 1024 * 1024;
+    private static bool ValidId(string? id) =>
+        id is { Length: > 0 and <= 24 } && id[0] != '0' && id.All(char.IsAsciiDigit);
+
+    private static string Fingerprint(FileInfo file)
+    {
+        var key = FormattableString.Invariant($"{file.Name}\0{file.Length}\0{file.LastWriteTimeUtc.Ticks}");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
+
+    // Missing means a new library. An unreadable index must not prevent local
+    // playback or be overwritten when the next track is saved.
+    private Dictionary<string, string>? ReadIndex()
+    {
+        try
+        {
+            if (new FileInfo(IndexPath).LinkTarget != null) return null;
+            using var file = File.OpenRead(IndexPath);
+            if (file.Length is <= 0 or > MaxIndexBytes) return null;
+            var entries = JsonSerializer.Deserialize<Dictionary<string, string>>(file);
+            if (entries == null || entries.Any(p => p.Key.Length != 64 || !p.Key.All(char.IsAsciiHexDigit)
+                                                   || !ValidId(p.Value))) return null;
+            return entries;
+        }
+        catch (FileNotFoundException) { return []; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    private bool LinkTrack(string id, string path, string temp)
+    {
+        try
+        {
+            using var lease = File.Open(IndexPath + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            var entries = ReadIndex();
+            if (entries == null) return false;
+            foreach (var prior in entries.Where(p => p.Value == id).ToArray()) entries.Remove(prior.Key);
+            entries[Fingerprint(new FileInfo(path))] = id;
+            var next = Path.Combine(temp, "tracks.json");
+            using (var file = File.Create(next))
+            {
+                JsonSerializer.Serialize(file, entries);
+                if (file.Length > MaxIndexBytes) return false;
+                file.Flush(flushToDisk: true);
+            }
+            if (OperatingSystem.IsLinux())
+                File.SetUnixFileMode(next, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(next, IndexPath, true);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     internal string List()
     {
         EnsureFolder(folder);
         var tracks = new JsonArray();
+        var entries = ReadIndex();
         foreach (var file in new DirectoryInfo(folder).EnumerateFiles()
                      .Where(f => f.Extension.Equals(".flac", StringComparison.OrdinalIgnoreCase)
                               && !f.Name.StartsWith('.') && f.LinkTarget == null && f.Exists)
@@ -55,12 +113,15 @@ internal sealed class Downloads
         {
             try
             {
-                tracks.Add(new JsonObject
+                var track = new JsonObject
                 {
                     ["url"] = new Uri(file.FullName).AbsoluteUri,
                     ["title"] = Path.GetFileNameWithoutExtension(file.Name),
                     ["bytes"] = file.Length
-                });
+                };
+                if (entries is { Count: > 0 } && entries.TryGetValue(Fingerprint(file), out var id))
+                    track["trackId"] = id;
+                tracks.Add(track);
             }
             catch (FileNotFoundException) { } // Removed in the file manager during refresh.
         }
@@ -151,9 +212,12 @@ internal sealed class Downloads
         throw new InvalidDataException("Too many redirects. Try a direct audio link.");
     }
 
-    internal async Task<string> Save(string source, Action<string, double> progress, CancellationToken token)
+    internal async Task<string> Save(string source, Action<string, double> progress, CancellationToken token,
+                                     string? trackId = null, string? trackName = null)
     {
         token.ThrowIfCancellationRequested();
+        if (!string.IsNullOrEmpty(trackId) && !ValidId(trackId))
+            throw new InvalidDataException("Choose a song with a valid catalog ID.");
         if (source.Length > 16384 || !Uri.TryCreate(source, UriKind.Absolute, out var uri))
             throw new InvalidDataException("Choose a file or paste a direct HTTPS audio link.");
         if (!uri.IsFile) CheckLink(uri);
@@ -185,7 +249,11 @@ internal sealed class Downloads
             }
             var output = Path.Combine(temp, "verified.flac");
             var tags = await FlacEncoder.ConvertAsync(input, output, progress, token);
-            var stem = SafeStem(string.IsNullOrWhiteSpace(tags) ? fallback : tags);
+            var name = string.IsNullOrWhiteSpace(tags) ? fallback : tags;
+            if (!string.IsNullOrEmpty(trackId) && !string.IsNullOrWhiteSpace(trackName) &&
+                trackName.Length <= 2048 && !trackName.Contains("://"))
+                name = trackName;
+            var stem = SafeStem(name);
             if (OperatingSystem.IsLinux())
                 File.SetUnixFileMode(output, UnixFileMode.UserRead | UnixFileMode.UserWrite);
             // Publish only a verified file, on the same filesystem, without replacing another song.
@@ -196,7 +264,13 @@ internal sealed class Downloads
                 var path = Path.Combine(folder, title + ".flac");
                 try { File.Move(output, path, false); }
                 catch (IOException) when (Path.Exists(path)) { continue; }
-                return new JsonObject { ["title"] = title }.ToJsonString();
+                var result = new JsonObject { ["title"] = title };
+                if (!string.IsNullOrEmpty(trackId))
+                {
+                    if (LinkTrack(trackId, path, temp)) result["trackId"] = trackId;
+                    else result["warning"] = "FLAC saved in Downloads, but the song couldn’t be linked.";
+                }
+                return result.ToJsonString();
             }
             throw new InvalidDataException("Too many songs have the same file name.");
         }

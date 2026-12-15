@@ -5,14 +5,14 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 
-const source = runInNewContext(readFileSync(new URL('../qml/Library.js', import.meta.url), 'utf8') + '\nsource');
+const source = readFileSync(new URL('../src/Apple/Library.js', import.meta.url), 'utf8');
 const origin = 'https://music.apple.com';
 const sample = { id: 'i.abc', attributes: { name: 'Track', playParams: { catalogId: '12' } } };
 
 function fixture(music) {
     const kit = { api: { music }, isAuthorized: true, storefrontId: 'th' };
     const page = { URL, MusicKit: { getInstance: () => kit }, location: { origin, pathname: '/us/home' } };
-    return { page, kit, load: (offset = 0) => runInNewContext(source(offset), page) };
+    return { page, kit, load: (offset = 0) => runInNewContext(source + '(' + JSON.stringify(offset) + ')', page) };
 }
 
 test('library requests require an authorized MusicKit session on the Apple Music origin', () => {
@@ -78,4 +78,13 @@ test('superseded requests and sign-out discard old results and errors', async ()
     pending[3].reject(new Error('private text'));
     await setImmediate();
     assert.doesNotMatch(page.girlieLibrary.error, /private text/);
+});
+
+test('library requests only run on the top-level music document with a safe offset', () => {
+    let calls = 0;
+    const { page, load } = fixture(() => ++calls);
+    for (const invalid of [-1, '50', 0.5, 1e30]) assert.equal(load(invalid), false);
+    page.window = { top: {} };
+    assert.equal(load(0), false);
+    assert.equal(calls, 0);
 });

@@ -1,7 +1,8 @@
 using GirlieMusic;
 LibraryTests.Run();
 CatalogTests.Run();
-NapTests.Run();
+DownloadSourcesTests.Run();
+MediaTests.Run().GetAwaiter().GetResult();
 PlaybackTests.Run();
 SignInTests.Run();
 FlacEncoderTests.Run();

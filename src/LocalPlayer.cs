@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Globalization;
+using System.Runtime.InteropServices;
+
+namespace GirlieMusic;
+
+// One audio-only libmpv client, created on first local playback. No user mpv
+// profiles, input bindings, extra tracks, playlists or network demuxers.
+internal sealed class LocalPlayer(Action ended, Action<string> error, bool silent = false) : IDisposable
+{
+    private const string Library = "libmpv.so.2";
+    private const int Int64Format = 4, DoubleFormat = 5;
+    private const int Shutdown = 1, StartFile = 6, EndFile = 7, FileLoaded = 8;
+    private const int Eof = 0, FileError = 4;
+    private const string Failed = "Couldn’t play this local track. Check the audio file and output device.";
+    private readonly object gate = new();
+    private nint handle;
+    private Thread? events;
+    private volatile bool disposed;
+    private long entry = -1;
+    private string? replay;
+    private bool paused, loaded;
+    private double duration, volume = 0.7;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct Event
+    {
+        internal readonly int Kind, Error;
+        internal readonly ulong Tag;
+        internal readonly nint Data;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    private readonly struct FileEnd
+    {
+        internal readonly int Reason, Error;
+        internal readonly long Entry;
+    }
+
+    [DllImport(Library)] private static extern nint mpv_create();
+    [DllImport(Library)] private static extern int mpv_initialize(nint ctx);
+    [DllImport(Library)] private static extern void mpv_terminate_destroy(nint ctx);
+    [DllImport(Library)] private static extern nint mpv_wait_event(nint ctx, double timeout);
+    [DllImport(Library)] private static extern void mpv_wakeup(nint ctx);
+    [DllImport(Library)] private static extern int mpv_command(nint ctx, string?[] args);
+    [DllImport(Library)] private static extern int mpv_set_option_string(nint ctx, string name, string value);
+    [DllImport(Library)] private static extern int mpv_set_property_string(nint ctx, string name, string value);
+    [DllImport(Library)] private static extern int mpv_set_property(nint ctx, string name, int format, ref double value);
+    [DllImport(Library)] private static extern int mpv_get_property(nint ctx, string name, int format, out double value);
+    [DllImport(Library)] private static extern int mpv_get_property(nint ctx, string name, int format, out long value);
+
+    private void Initialize()
+    {
+        if (handle != 0) return;
+        handle = mpv_create();
+        if (handle == 0) throw new InvalidOperationException();
+        try
+        {
+            void Option(string name, string value)
+            {
+                if (mpv_set_option_string(handle, name, value) < 0) throw new InvalidOperationException();
+            }
+            foreach (var option in new[] { "config", "load-scripts", "ytdl", "vid", "audio-display",
+                                          "autoload-files", "access-references", "terminal", "input-terminal" })
+                Option(option, "no");
+            Option("idle", "yes");
+            Option("demuxer", "lavf");
+            Option("demuxer-lavf-o", "protocol_whitelist=file");
+            Option("audio-client-name", "Girlie Music");
+            Option("volume", (volume * 100).ToString(CultureInfo.InvariantCulture));
+            if (silent) Option("ao", "null");
+            if (mpv_initialize(handle) < 0) throw new InvalidOperationException();
+            events = new Thread(Receive) { IsBackground = true, Name = "Girlie local audio" };
+            events.Start();
+        }
+        catch
+        {
+            mpv_terminate_destroy(handle);
+            handle = 0;
+            throw;
+        }
+    }
+
+    private void Receive()
+    {
+        long started = -1;
+        while (!disposed)
+        {
+            var ev = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, -1));
+            if (ev.Kind == Shutdown) break;
+            if (ev.Kind == StartFile) started = Marshal.ReadInt64(ev.Data);
+            if (ev.Kind == FileLoaded)
+            {
+                lock (gate)
+                {
+                    if (entry < 0 || started != entry || disposed) continue;
+                    loaded = true;
+                    duration = Read("duration");
+                }
+            }
+            if (ev.Kind != EndFile) continue;
+            var end = Marshal.PtrToStructure<FileEnd>(ev.Data);
+            lock (gate)
+            {
+                // stop and loadfile can return before the previous track's
+                // end event. Only natural completion can advance the queue.
+                if (disposed || entry != end.Entry) continue;
+                entry = -1;
+                loaded = false;
+            }
+            if (end.Reason == Eof && end.Error >= 0) ended();
+            else if (end.Reason == FileError || end.Error < 0) error(Failed);
+        }
+    }
+
+    public void Play(string fileUrl)
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            Stop();
+            if (!fileUrl.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) ||
+                !Uri.TryCreate(fileUrl, UriKind.Absolute, out var uri) || !uri.IsFile || uri.Host != "" ||
+                uri.Query != "" || uri.Fragment != "" || !Path.IsPathFullyQualified(uri.LocalPath) ||
+                !File.Exists(uri.LocalPath) || new FileInfo(uri.LocalPath).LinkTarget != null)
+            {
+                error("Choose an existing local FLAC or WAV file.");
+                return;
+            }
+            var format = Path.GetExtension(uri.LocalPath).ToLowerInvariant() switch
+            {
+                ".flac" => "flac",
+                ".wav" => "wav",
+                _ => null
+            };
+            if (format == null) { error("Choose a FLAC or WAV file."); return; }
+            try { Initialize(); }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+            {
+                error("Couldn’t start local playback. Install mpv with libmpv.so.2.");
+                return;
+            }
+            // Pass a literal argument array, never an input.conf command string.
+            if (mpv_set_property_string(handle, "pause", "no") < 0 ||
+                mpv_command(handle, ["loadfile", uri.LocalPath, "replace", "-1", $"demuxer-lavf-format={format}", null]) < 0 ||
+                mpv_get_property(handle, "playlist/0/id", Int64Format, out entry) < 0)
+            {
+                Stop();
+                error(Failed);
+                return;
+            }
+            replay = fileUrl;
+        }
+    }
+
+    private double Read(string key) =>
+        mpv_get_property(handle, key, DoubleFormat, out double n) >= 0 && double.IsFinite(n) ? Math.Max(0, n) : 0;
+
+    public bool Playing { get { lock (gate) return loaded && !paused; } }
+    public double Duration { get { lock (gate) return duration; } }
+    public double Position { get { lock (gate) return loaded ? Read("time-pos") : entry == -1 ? duration : 0; } }
+
+    public double Volume
+    {
+        get { lock (gate) return volume; }
+        set
+        {
+            if (!double.IsFinite(value)) return;
+            lock (gate)
+            {
+                volume = Math.Clamp(value, 0, 1);
+                double level = volume * 100;
+                if (!disposed && handle != 0) mpv_set_property(handle, "volume", DoubleFormat, ref level);
+            }
+        }
+    }
+
+    private void SetPaused(bool pause)
+    {
+        if (entry >= 0 && mpv_set_property_string(handle, "pause", pause ? "yes" : "no") >= 0)
+            paused = pause;
+    }
+
+    public void Pause() { lock (gate) SetPaused(true); }
+    public void Toggle()
+    {
+        lock (gate)
+        {
+            if (entry < 0 && replay != null) Play(replay);
+            else SetPaused(!paused);
+        }
+    }
+
+    public void Seek(double seconds)
+    {
+        lock (gate)
+        {
+            if (!loaded || !double.IsFinite(seconds) || duration <= 0) return;
+            var time = Math.Clamp(seconds, 0, duration).ToString("R", CultureInfo.InvariantCulture);
+            mpv_command(handle, ["seek", time, "absolute+exact", null]);
+        }
+    }
+
+    public void Stop()
+    {
+        lock (gate)
+        {
+            replay = null;
+            entry = -1;
+            loaded = paused = false;
+            duration = 0;
+            if (!disposed && handle != 0) mpv_command(handle, ["stop", null]);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            Stop();
+            disposed = true;
+            if (handle == 0) return;
+            mpv_wakeup(handle);
+        }
+        if (events != Thread.CurrentThread) events?.Join();
+        mpv_terminate_destroy(handle);
+    }
+}

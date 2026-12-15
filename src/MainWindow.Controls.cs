@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Threading;
+using PathShape = Avalonia.Controls.Shapes.Path;
+
+namespace GirlieMusic;
+
+internal sealed partial class MainWindow
+{
+    private static string TextOf(JsonNode? obj, string key, string fallback = "") =>
+        obj?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : fallback;
+    private static bool Flag(JsonNode? obj, string key, bool fallback = false) =>
+        obj?[key] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : fallback;
+    private static double Num(JsonNode? obj, string key, double fallback = 0) =>
+        obj?[key] is JsonValue v && v.GetValueKind() == System.Text.Json.JsonValueKind.Number &&
+        double.TryParse(v.ToString(), System.Globalization.CultureInfo.InvariantCulture, out double n) && double.IsFinite(n) ? n : fallback;
+    private static string TimeText(double seconds) => $"{(int)seconds / 60}:{(int)seconds % 60:D2}";
+    private static List<JsonObject> Items(JsonNode? node) => node is JsonArray a ? a.OfType<JsonObject>().ToList() : [];
+    private static IBrush Ink(string color) => Brush.Parse(color);
+    private static StackPanel Col(double spacing, params Control[] items) => Stack(Orientation.Vertical, spacing, items);
+    private static StackPanel Row(double spacing, params Control[] items) => Stack(Orientation.Horizontal, spacing, items);
+    private static StackPanel Stack(Orientation direction, double spacing, Control[] items)
+    {
+        var s = new StackPanel { Orientation = direction, Spacing = spacing };
+        foreach (var item in items) s.Children.Add(item);
+        return s;
+    }
+    private static Grid Line(string columns, params Control[] items)
+    {
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions(columns), ColumnSpacing = 12 };
+        for (int i = 0; i < items.Length; i++)
+        {
+            Grid.SetColumn(items[i], i);
+            items[i].VerticalAlignment = VerticalAlignment.Center;
+            line.Children.Add(items[i]);
+        }
+        return line;
+    }
+    private static Grid Rows(string rows, params Control[] items)
+    {
+        var grid = new Grid { RowDefinitions = new RowDefinitions(rows) };
+        for (int i = 0; i < items.Length; i++) { Grid.SetRow(items[i], i); grid.Children.Add(items[i]); }
+        return grid;
+    }
+
+    private TextBlock Txt(string text, double size = 14, string color = "#f8f4fb", bool bold = false) => new()
+    {
+        Text = text,
+        FontSize = size,
+        Foreground = Ink(color),
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        FontWeight = bold ? (size >= 21 ? FontWeight.Bold : FontWeight.SemiBold) : FontWeight.Normal,
+        LetterSpacing = size > 23 ? -0.7 : 0,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private Border Card(Control content, string color = "#241e2d", double padding = 18) => new()
+    {
+        Background = Ink(color),
+        CornerRadius = new(17),
+        Padding = new(padding),
+        Child = content
+    };
+    private TextBox Input(string placeholder) => new()
+    {
+        Watermark = placeholder,
+        CornerRadius = new(12),
+        MinHeight = 42,
+        Padding = new(13, 8),
+        VerticalContentAlignment = VerticalAlignment.Center,
+        Background = Ink("#221d2b"),
+        BorderThickness = new(1),
+        BorderBrush = Ink("#393041"),
+        Foreground = Ink("#fcf8ff")
+    };
+    private readonly Dictionary<string, Geometry> shapes = [];
+    private new Control Icon(string glyph, double size = 20, string color = "#eee8f4")
+    {
+        if (!shapes.TryGetValue(glyph, out var shape))
+            shapes[glyph] = shape = Geometry.Parse(Paths.GetValueOrDefault(glyph, Paths["music"]));
+        var ink = Ink(color);
+        var path = new PathShape
+        {
+            Data = shape,
+            Stroke = ink,
+            StrokeThickness = 1.9,
+            StrokeLineCap = PenLineCap.Round,
+            StrokeJoin = PenLineJoin.Round,
+            Fill = glyph is "play" or "pause" or "next" or "previous" or "sparkle" ? ink : null
+        };
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            IsHitTestVisible = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new Canvas { Width = 24, Height = 24, Children = { path } }
+        };
+    }
+    private Button Btn(string text, Action click, string glyph = "", bool primary = false, string hint = "")
+    {
+        string color = primary ? "#30162d" : "#eee8f4";
+        var content = Row(9);
+        if (glyph != "") content.Children.Add(Icon(glyph, 18, color));
+        if (text != "") content.Children.Add(Txt(text, 14, color, true));
+        var button = new Button
+        {
+            Content = content,
+            CornerRadius = new(20),
+            Height = 39,
+            Padding = text == "" ? new(8) : new(15, 6),
+            MinWidth = 37,
+            Background = primary ? Ink(Accent) : Brushes.Transparent,
+            Foreground = Ink(color),
+            BorderThickness = new(0),
+            Cursor = Hand,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        if (primary)
+        {
+            button.Resources["ButtonBackgroundPointerOver"] = Ink("#ffe1f1");
+            button.Resources["ButtonBackgroundPressed"] = Ink("#e5c5df");
+        }
+        button.Click += (_, e) => { e.Handled = true; click(); };
+        AutomationProperties.SetName(button, hint != "" ? hint : text);
+        if (hint != "") ToolTip.SetTip(button, hint);
+        return button;
+    }
+    private static readonly Avalonia.Input.Cursor Hand = new(Avalonia.Input.StandardCursorType.Hand);
+    private readonly Grid overlay = new() { IsVisible = false, Background = Ink("#aa090610") };
+    private readonly Border banner = new()
+    {
+        IsVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Bottom,
+        Margin = new(16, 16, 16, 115),
+        MaxWidth = 660,
+        Padding = new(20, 12),
+        Background = Ink("#50384f"),
+        BorderBrush = Ink("#775373"),
+        BorderThickness = new(1),
+        CornerRadius = new(16)
+    };
+    private readonly DispatcherTimer fade = new() { Interval = TimeSpan.FromSeconds(5) };
+    private void Toast(string message)
+    {
+        if (closing || string.IsNullOrWhiteSpace(message)) return;
+        var label = Txt(message, 14, bold: true);
+        label.TextWrapping = TextWrapping.Wrap;
+        banner.Child = label; banner.IsVisible = true;
+        fade.Stop(); fade.Start();
+    }
+    private void Dialog(Control body, double width = 520)
+    {
+        if (mini) Mini();
+        CloseDialog();
+        var card = Card(body, "#221d2b", 21);
+        card.Width = width;
+        card.MaxHeight = Math.Max(440, Bounds.Height / scale - 40);
+        card.HorizontalAlignment = HorizontalAlignment.Center;
+        card.VerticalAlignment = VerticalAlignment.Center;
+        card.BorderThickness = new(1); card.BorderBrush = Ink("#54435b");
+        card.CornerRadius = new(22);
+        overlay.Children.Add(card); overlay.IsVisible = true;
+        frame.IsEnabled = false;
+        SetFocus(body);
+    }
+    private static void SetFocus(Control body)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var fields = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(body).OfType<TextBox>();
+            fields.FirstOrDefault(x => x.IsEffectivelyVisible && x.IsEnabled)?.Focus();
+        }, DispatcherPriority.Loaded);
+    }
+    private void CloseDialog()
+    {
+        overlay.IsVisible = false; overlay.Children.Clear(); frame.IsEnabled = true;
+    }
+
+    private static readonly HttpClient pictures = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        MaxConnectionsPerServer = 6
+    })
+    { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+    private readonly Dictionary<string, Task<Bitmap?>> covers = [];
+    private static async Task<Bitmap?> ReadImage(string url, int size)
+    {
+        try
+        {
+            byte[] bytes = await pictures.GetByteArrayAsync(url).ConfigureAwait(false);
+            return Bitmap.DecodeToWidth(new MemoryStream(bytes), size, BitmapInterpolationMode.MediumQuality);
+        }
+        catch (Exception) { return null; }
+    }
+    private Control Cover(string url, double size)
+    {
+        var box = Card(Icon("music", Math.Min(size / 2, 32), "#e4acd5"), "#392b43", 0);
+        box.Width = box.Height = size;
+        box.CornerRadius = new(size < 70 ? 8 : 14); box.ClipToBounds = true;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
+            !uri.IsDefaultPort || uri.UserInfo.Length > 0 || !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) return box;
+        var resolution = size < 80 ? 120 : size > 180 ? 500 : 320;
+        string key = Regex.Replace(url, @"/\d+x\d+bb\.", $"/{resolution}x{resolution}bb.");
+        box.AttachedToVisualTree += async (_, _) =>
+        {
+            if (!covers.TryGetValue(key, out var task))
+            {
+                if (covers.Count >= 150) covers.Remove(covers.Keys.First());
+                covers[key] = task = ReadImage(key, resolution);
+            }
+            if (await task is { } bitmap)
+            {
+                box.Background = new ImageBrush(bitmap) { Stretch = Stretch.UniformToFill };
+                box.Child = null;
+            }
+            else if (covers.GetValueOrDefault(key) == task) covers.Remove(key);
+        };
+        return box;
+    }
+}

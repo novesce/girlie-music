@@ -2,10 +2,10 @@
 Type=Application
 Name=Girlie Music
 GenericName=Music Player
-Comment=Browse Apple Music and play local Atmos tracks with NAP
+Comment=Browse Apple Music and play saved FLAC tracks offline
 Exec=girlie-music
 Icon=girlie-music
 Terminal=false
 Categories=AudioVideo;Audio;Music;Player;
-Keywords=Music;Apple;NAP;Atmos;Spatial;Audio;
+Keywords=Music;Apple;FLAC;Offline;Audio;
 StartupWMClass=girlie-music

@@ -1,207 +1,236 @@
 # Girlie Music
 
 Girlie Music is an independent Apple Music desktop client for Linux. Search
-the catalog, open your Apple Music library, queue songs and
-control playback from KDE. Use [NAP](https://github.com/novesce/nap) for
-live stereo processing or render a local Atmos track for headphones.
+the catalog, browse your Apple Library, build playlists, control playback
+with your desktop media keys and play saved FLAC files offline.
 
-The application core is C# on .NET 10. Qt Quick supplies the interface and
-Qt WebEngine hosts Apple’s MusicKit player behind the desktop controls.
-A small native bridge connects Qt and Linux media controls to the app.
-The separate NAP renderer is written in Rust.
+The desktop interface, library, queue, downloads and MPRIS controls are
+written in C# with .NET 10 and Avalonia. Apple Music streaming uses Apple’s
+web player in a separate, sandboxed Google Chrome app window. Girlie
+normally keeps that window minimized. Small JavaScript adapters connect
+the desktop controls to the player. Offline playback uses libmpv and
+works without Chrome or an Apple Account.
 
 ## Install on Arch Linux or CachyOS
 
-Run the installer as your desktop user. It builds the release, runs the
-tests and installs the application, icon and launcher under your home folder.
+The installer targets **Linux x86-64**. Use an X11 desktop or enable
+XWayland on Wayland. Install the build and playback dependencies first.
 
 ```bash
-sudo pacman -S --needed git base-devel cmake ninja pkgconf dotnet-sdk qt6-base qt6-declarative qt6-svg qt6-webengine qt6-multimedia qt6-multimedia-ffmpeg glib2 json-glib ffmpeg
+sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
+```
+
+For Apple Music streaming, install Google Chrome separately. On Arch with
+an AUR helper such as `yay`, run the following as your desktop user.
+
+```bash
+yay -S google-chrome
+```
+
+Build, test and install Girlie Music under your home directory.
+
+```bash
 git clone https://github.com/novesce/girlie-music.git
 cd girlie-music
 ./install.sh
 ~/.local/bin/girlie-music
 ```
 
-Launch **Girlie Music** from the application menu after installation.
-If you installed .NET 10 in `~/.dotnet`, you can skip the system SDK package.
-The app needs the .NET 10 runtime at launch. Use a Qt 6.10 or newer build
-with Qt Quick Controls, dialogs, WebEngine Quick and multimedia. For the
-intended appearance, install Adwaita Sans and fonts for your preferred languages.
+You can also launch **Girlie Music** from your application menu. The
+installer leaves a running copy alone. To update, run `git pull --ff-only`
+and `./install.sh` in the checkout, then restart the app. To try the
+previous installed release once, launch with
+`GIRLIE_RELEASE=previous ~/.local/bin/girlie-music`.
 
-### Apple Music
+You need the .NET 10 SDK to build and the .NET 10 runtime to launch.
+If you already have the SDK in `~/.dotnet`, you can omit `dotnet-sdk`.
+The installer restores the managed dependencies through NuGet.
+For Thai or East Asian titles, install fonts that cover those scripts.
+The interface prefers Noto Sans Thai and Noto Sans CJK JP when available.
 
-1. Click **Sign in** in Girlie Music, or start with
-   `~/.local/bin/girlie-music --sign-in`. Use the Apple Account with an
-   active Apple Music subscription. Enter your details and complete
-   verification only in Apple’s form inside Girlie. A login in Firefox or
-   another app belongs to a separate session.
-2. Open **Apple Library** to see your songs. You can filter the loaded
-   songs or load the next 50. An upload without a matching catalog ID
-   appears dimmed. Girlie reads songs on demand and clears this view on
-   sign-out. Local favorites, playlists, queue and history are separate.
-3. Play from **Discover**, **Apple Library**, a playlist or **Search**
-   (**Ctrl+K**). Use the desktop controls for playback. The web view is
-   visible for Apple’s account pages, radio and explicitly opened links.
+## Play Apple Music
 
-The **TH** button selects a region for charts and search. The playback
-engine checks the [storefront tied to your subscription](https://developer.apple.com/documentation/applemusicapi/get-a-user%27s-storefront)
-and switches its player to that region when needed. This leaves both
-your chart choice and your Apple Account country unchanged. Apple can
-still limit availability for individual songs.
+1. Click **Sign in** or start with `~/.local/bin/girlie-music --sign-in`.
+   Enter your Apple Account details and verification code only in Apple’s
+   sign-in form. Girlie uses a dedicated Chrome profile. Signing in to
+   another browser or your regular Chrome profile leaves this session
+   unchanged. When upgrading from an older player, sign in again.
+2. Open **Apple Library** with **Ctrl+1** to check your account and load
+   songs in batches of 50. Songs without a matching Apple Music catalog
+   ID cannot be queued from the library.
+3. Pick a song in **Discover**, **Top 50**, **Apple Library** or search
+   with **Ctrl+K**. Leave the Chrome player running while you listen.
+   You can use the Girlie window, your desktop’s media controls or the
+   mini player. **Radio** and Apple Music links open the player window.
 
-Catalog previews are off by default. Turn on **Preferences → Playback →
-Allow Apple Music previews** to hear samples without a subscription.
-If full songs are unavailable, check your Apple Library, subscription and
-Widevine installation. Click **Account** in Apple Library to manage the
-Apple session.
+Full songs require an active Apple Music subscription, an authorized
+player session and support for protected playback. The region button
+beside search changes charts and search results. For playback, Girlie
+checks your subscription’s storefront. Individual tracks may be unavailable
+in that region.
 
-Streaming needs a Qt WebEngine build with AAC support. Protected playback
-may also need a compatible, separately installed Widevine CDM. See the
-[Qt playback requirements](https://doc.qt.io/qt-6/qtwebengine-features.html#html5-drm).
-On Linux x86-64 Girlie Music checks standard Chromium, Google Chrome and
-Vivaldi component directories. To specify a local installation, run
+**Previews are off by default.** Girlie pauses detected catalog previews.
+To opt in, open **Preferences → Playback → Allow Apple Music previews**.
+If you see a preview or a sign-in error, check that **Apple Library**
+shows your own songs, confirm your subscription and try another song.
+If the player closed, reopen **Apple Library**. For playback issues with
+Chromium, try Google Chrome with protected content enabled.
+
+Girlie checks common Chrome locations including `/opt/google/chrome/chrome`,
+`/usr/bin/google-chrome-stable` and `~/.local/opt/girlie-chrome/chrome`.
+It falls back to `/usr/bin/chromium` if present. To select a different
+installation, point `GIRLIE_CHROME` at the executable.
+Keep your browser updated. If you installed a private copy manually,
+update that copy yourself or switch to a package-managed installation.
 
 ```bash
-GIRLIE_WIDEVINE=/absolute/path/to/libwidevinecdm.so ~/.local/bin/girlie-music
+GIRLIE_CHROME=/absolute/path/to/chrome ~/.local/bin/girlie-music --sign-in
 ```
 
-Girlie uses a persistent Qt WebEngine profile. The project ships no CDM,
-Apple credentials or audio. Streaming depends on Apple's MusicKit instance
-and browser support. Changes to Apple's player may affect compatibility.
+Chrome, Apple credentials, protected audio and content decryption modules
+are not bundled. Changes to Apple’s web player can affect compatibility.
 
-On Qt WebEngine builds based on Chromium 134 through 140, a
-[WebAuthn capability check can hang after email entry](https://github.com/qutebrowser/qutebrowser/issues/8930).
-Girlie uses Apple's password flow on those versions. This disables
-passkeys and hardware security keys inside Girlie only. Apple still
-controls verification. To try the engine’s normal WebAuthn support, run
-`GIRLIE_WEBAUTHN=1 ~/.local/bin/girlie-music --sign-in`. On other
-versions, set `GIRLIE_WEBAUTHN=0` to opt into the workaround.
+## Save and play FLAC files
 
-### Downloads and offline FLAC
+Open **Downloads** with **Ctrl+7** or start directly in offline mode with
+`~/.local/bin/girlie-music --downloads`. This defers loading the Apple
+player and catalog. Click **Choose file** to import an unprotected
+recording or paste a direct HTTPS audio link and click **Save FLAC**.
+Click a saved song to play or pause it.
 
-Open **Downloads** in the sidebar or press **Ctrl+7**. Paste a direct
-HTTPS audio link and click **Save FLAC**, or use **Choose file** to
-import an unprotected recording from your computer. Click a saved track
-to play or pause it. The saved list, seek and transport controls work
-offline without an Apple account. Launch directly into Downloads with
-`~/.local/bin/girlie-music --downloads` to defer loading the Apple player
-and catalog until you use them.
+**Use unprotected music you have permission to save.** The download
+button needs a separate audio source. It cannot export Apple Music
+subscription streams, song pages or previews from your account.
+Downloads use a separate connection without browser cookies.
 
-**Open folder** shows the files in the system Music directory under
-`Girlie Music` (usually `~/Music/Girlie Music/`). The list is built from
-the FLACs in that folder. Refresh it after moving or renaming files.
-Duplicate names get a number. Cancelling a transfer discards its temporary
-files and leaves completed songs alone.
+### Set up the download button beside a song
 
-- Use files you have permission to download. The link must return a
-  complete audio file over HTTPS. Downloads use a separate connection
-  without browser cookies. Signed download links work until they expire.
-  Apple Music song pages and protected subscription streams cannot be
-  exported as FLAC. For subscription downloads, use
-  [Apple’s offline listening options](https://support.apple.com/en-us/118288).
-- Existing FLAC files are verified and copied unchanged. Girlie uses
-  FFmpeg and ffprobe for WAV, AIFF, Apple Lossless (M4A), AAC, MP3,
-  Ogg Vorbis and Opus. It keeps the source rate and channels and retains
-  supported tags and cover art. Converting MP3 or AAC to FLAC cannot
-  restore discarded detail. Float and higher-precision PCM convert at
-  up to 24 bits.
-- One file can be saved at a time. The source limit is 1 GiB and the
-  output must be under 2 GiB. Allow space for both during a download.
-  FFmpeg verifies the finished file before it appears in the list.
+Open **Downloads → Sources**. Choose a music folder, a JSON file of audio
+links, or both. Click **Save and refresh**, then click the download arrow
+beside a catalog song. A matching copy starts saving immediately. The
+check mark opens the saved copy’s playback and folder controls.
+Arrows in your accent color indicate matches. A gray arrow means Girlie found no copy.
+Clicking it explains where to set up sources without prompting for a URL.
 
-## Make it yours
+By default Girlie looks in your system Music directory when it is a
+dedicated folder. For a local collection, use any of these naming patterns.
 
-- Press **Ctrl+Shift+P** to find a command by name and see its current key.
-  **Ctrl+,** opens Preferences. Filter and reassign shortcuts with conflict checks.
-- Adjust accent color, interface scale, row density, sidebar and featured
-  release visibility. Save named profiles for different setups. Switching
-  profiles preserves the current volume and Discord privacy choices.
-- Use the song menu to play next, queue, add to a playlist, copy a link or
-  find more by that artist. Reorder the queue with the arrow controls.
-  Favorites, playlists, queue and listening stats belong to this installation.
-  They are separate from your Apple cloud library.
-- Sort lists by song or artist, and history by play count. The history
-  setting controls new catalog plays. Clear history to remove existing stats.
-- Use **Space** for play or pause, **Ctrl+Right/Left** to skip, **Alt+Right/Left**
-  to seek ten seconds and **Ctrl+Shift+M** for mini mode. Set a sleep timer
-  from the moon button. Desktop controls use MPRIS.
-- Shuffle, repeat and automatic advance apply to native catalog selections.
-  Apple controls its own queue when you browse and play directly on the site.
+```text
+123456789.flac
+Artist - Song Title.wav
+Artist/Album/01 - Song Title.m4a
+```
 
-## Audio and local Atmos
+The number in the first example is the Apple Music **song** ID. Use
+**… → Copy catalog ID** on a song to get it. For an
+album link ending in `?i=123456789`, use `123456789`. For a song link,
+use the number at the end of its path.
 
-| Source | Processing |
+A numeric filename takes priority over a name match. Artist and title matches ignore
+case and common Latin accents. Album folders also require a matching album.
+Girlie skips ambiguous matches, hidden entries, symbolic links and its own
+output folder. Use **Save and refresh** after editing your sources.
+
+For remote files, save a JSON object with unique song IDs as keys.
+Replace the examples with your own IDs and direct HTTPS links.
+
+```json
+{
+  "123456789": "https://audio.example/first.flac",
+  "987654321": "https://audio.example/second.wav"
+}
+```
+
+An explicit link takes priority over a local file. The link must return
+a complete audio file. Keep the JSON file private if it contains signed
+links and refresh expired links before trying again. Indexing reads
+names and mappings without downloading audio.
+
+### Formats and storage
+
+- **Open folder** shows the saved FLACs in your system Music directory
+  under `Girlie Music`, usually `~/Music/Girlie Music/`. Refresh the list
+  after moving or renaming files. Renaming a file can break its link to
+  the catalog song. Duplicate filenames get a number.
+- Existing FLACs are verified and copied unchanged. FFmpeg and ffprobe
+  handle WAV, AIFF, Apple Lossless in M4A, AAC, MP3, Ogg Vorbis and Opus.
+  Conversion keeps supported tags and cover art. Converting a lossy file
+  to FLAC cannot recover discarded detail. Float and higher-precision PCM
+  convert at up to 24 bits.
+- Girlie saves one file at a time. Input may be up to 1 GiB and output
+  must stay below 2 GiB. Allow space for both files. Cancelling discards
+  temporary files and leaves completed songs alone.
+
+## Controls and preferences
+
+| Action | Default shortcut |
 | --- | --- |
-| Apple Music web player | Stereo from the web player. Choose Apex Horizon in the NAP panel for virtual speakers on headphones. |
-| Local TrueHD Atmos or E-AC-3 JOC | NAP decodes audio objects and renders the virtual 7.1.4 speaker feeds to a two-channel headphone mix. |
+| Search the catalog | Ctrl+K |
+| Find a command | Ctrl+Shift+P |
+| Open Preferences | Ctrl+, |
+| Play or pause | Space |
+| Previous or next song | Ctrl+Left / Ctrl+Right |
+| Seek ten seconds | Alt+Left / Alt+Right |
+| Adjust volume or mute | Ctrl+Up / Ctrl+Down / Ctrl+M |
+| Show the queue | Ctrl+Q |
+| New playlist | Ctrl+N |
+| Toggle mini player | Ctrl+Shift+M |
+| Open Downloads | Ctrl+7 or Ctrl+O |
 
-**Apple Music streaming does not supply Atmos objects to Girlie Music.**
-Apex Horizon spatializes stereo. Only the local file workflow decodes objects.
+Use **Preferences** to change the accent, interface scale, song density,
+sidebar, featured banner, autoplay and history. Select a shortcut to
+reassign it. Press **Esc** to cancel. **Profiles** save appearance,
+playback preferences and shortcuts while leaving your Apple session,
+preview choice and Discord settings alone.
 
-For live processing, [install NAP and enable its PipeWire routing](https://github.com/novesce/nap#install-on-arch-or-cachyos).
-The panel reports the default NAP route, device, live preset and backend.
-Individual apps can override the desktop route. Preset changes made here
-are temporary and affect all apps routed through that NAP output. The installer
-leaves your desktop audio configuration alone.
+Favorites, playlists, queue and listening history belong to this
+installation. They stay separate from your Apple cloud library. Use
+the moon button for a sleep timer. Shuffle, repeat and automatic advance
+apply to songs selected in Girlie. Apple manages the queue when you start
+playback directly in its player.
 
-For local files, [install nap-atmos](https://github.com/novesce/nap#local-atmos-files)
-in `~/.local/bin`, `/usr/local/bin` or `/usr/bin`. Open **Local Atmos** or
-press **Ctrl+O**. Select an unencrypted 48 kHz TrueHD Atmos or E-AC-3 JOC
-track, up to 30 minutes and under 512 MiB of encoded audio. MP4 and Matroska
-containers up to 16 GiB require FFmpeg and ffprobe. The app plays the
-rendered WAV after processing finishes. Allow around 2 GiB of temporary
-space for long tracks. Use headphones and consider NAP Bypass to avoid
-applying a second spatial effect to the binaural output.
+### Discord Rich Presence
 
-Choose the local backend under **Preferences → Playback**.
-
-- **Auto** tries native CUDA, or ZLUDA when `NAP_ZLUDA_DIR` is set. It can
-  fall back to CPU.
-- **CUDA** uses an NVIDIA GPU. **ZLUDA** uses an AMD GPU with the
-  [experimental ZLUDA setup](https://github.com/novesce/nap/blob/main/ZLUDA.md).
-  Build nap-atmos with `nvcc` for ZLUDA. Explicit ZLUDA selection defaults
-  to `~/.local/opt/zluda` if no directory was configured.
-- **CPU** works without GPU drivers. GPU acceleration covers binaural
-  mixing. Decode and setup costs can make a complete CPU render faster.
-  The local player shows the backend used for each file.
-
-## Discord Rich Presence
-
-Sharing starts **off**. Open **Preferences → Discord Rich Presence** with
-Discord desktop running and enable **Share listening activity**. The
-public application ID is prefilled. Forks can use their own ID from the
+Sharing starts **off**. With Discord desktop running, go to
+**Preferences → Discord Rich Presence** and enable **Share listening
+activity**. The public application ID is prefilled. Forks can supply
+their own public ID from the
 [Discord Developer Portal](https://discord.com/developers/applications).
-A bot token and client secret are unnecessary.
+Keep bot tokens and client secrets private.
 
-The optional listening activity shows the song, artist, playback time,
-Apple Music link and optional cover art. Pausing or stopping clears the
-activity. Local file playback stays private unless you explicitly enable
-local titles. File paths are excluded. Discord's activity privacy settings
-also control visibility. The app uses the
-[desktop RPC protocol](https://docs.discord.com/developers/topics/rpc)
-over a local Unix socket and retries when Discord restarts.
+Activity can show a song, artist, playback time, Apple Music link and
+optional artwork. Pausing or stopping clears the activity. Local titles
+stay private unless you enable **Share local track titles**. File paths
+and local artwork stay off Discord.
 
-## Storage and development
+## Data and development
 
-Under standard XDG defaults, Girlie Music keeps its library at
-`~/.local/share/girlie-music/library.json` and chart metadata under
-`~/.cache/girlie-music/`. Catalog searches go to Apple's public search
-service on submission. The chart cache excludes search queries and audio.
-Settings use Qt's configuration storage. Closing the app removes the current
-temporary local render on a normal exit.
+With the standard Linux directory defaults, Girlie uses these locations.
+
+| Contents | Location |
+| --- | --- |
+| Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
+| Local playlists, favorites, queue and history | `~/.local/share/girlie-music/library.json` |
+| Dedicated Chrome profile and Apple session | `~/.local/share/girlie-music/player/` |
+| Chart metadata | `~/.cache/girlie-music/` |
+| Installed builds | `~/.local/lib/girlie-music/releases/` |
+
+Keep the player profile private. Girlie sends catalog searches to Apple
+when submitted. The chart cache excludes queries and audio.
 
 ```bash
 ./build.sh
 ./install.sh --no-build
 dotnet run --project tests/Tests.csproj -c Release
-./tests/check-player.sh  # also requires Node.js 22+ and qmltestrunner
+GIRLIE_TEST_MEDIA=1 ./build.sh
+./tests/check-player.sh
 ```
 
-The test suite uses synthetic catalog and MusicKit replies, disposable profiles,
-mock NAP commands and an isolated Discord socket. See [verification](VERIFICATION.md)
-for the additional integration checks.
+The optional media checks start a private D-Bus session and play synthetic
+tracks through a silent output. The final command requires Node.js and
+tests the Apple player adapters against simulated responses. These tests
+do not verify live account access or subscription playback. See
+[verification](VERIFICATION.md) for more detail.
 
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
-Apple Music, Dolby Atmos and Discord are trademarks of their respective
-owners. The project has no affiliation with those companies.
+It is unaffiliated with Apple, Google or Discord.

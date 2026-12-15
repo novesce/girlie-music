@@ -1,6 +1,16 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
 set -eu
 if [ -z "${DOTNET_ROOT:-}" ] && [ -x "$HOME/.dotnet/dotnet" ]; then
     export DOTNET_ROOT="$HOME/.dotnet"
 fi
-exec "$HOME/.local/lib/girlie-music/girlie-music" "$@"
+lib="$HOME/.local/lib/girlie-music"
+case "${GIRLIE_RELEASE:-current}" in
+    current|previous) dir=$(readlink -f -- "$lib/${GIRLIE_RELEASE:-current}") ;;
+    *) echo 'Choose current or previous for GIRLIE_RELEASE.' >&2; exit 2 ;;
+esac
+if [ ! -x "$dir/girlie-music" ]; then
+    echo 'The requested Girlie Music release is not installed.' >&2
+    exit 1
+fi
+exec "$dir/girlie-music" "$@"

@@ -66,9 +66,9 @@ internal static class DownloadsTests
             var tracks = JsonNode.Parse(downloads.List())!["tracks"]!.AsArray();
             Check(tracks.Count == 0, "empty library");
 
-            async Task Reject(string address)
+            async Task Reject(string address, string? id = null)
             {
-                try { await downloads.Save(address, (_, _) => { }, default); }
+                try { await downloads.Save(address, (_, _) => { }, default, id); }
                 catch (InvalidDataException ex)
                 {
                     Check(!ex.Message.Contains("private"), "signed links stay private");
@@ -80,6 +80,8 @@ internal static class DownloadsTests
             await Reject("http://test.invalid/plain");
             await Reject("file://otherhost/private/music");
             await Reject("https://example:private@test.invalid/file");
+            await Reject("https://test.invalid/link", "../42");
+            await Reject("https://test.invalid/link", "0");
             Check(server.Requests == 0, "invalid URL rejected before network");
             foreach (var path in new[] { "site", "short", "huge", "missing", "downgrade", "loop" })
                 await Reject("https://test.invalid/" + path + "?key=private");
@@ -118,6 +120,36 @@ internal static class DownloadsTests
             tracks = JsonNode.Parse(list)!["tracks"]!.AsArray();
             Check(tracks.Count == 2 && tracks.All(t => File.Exists(new Uri((string)t!["url"]!).LocalPath)),
                 "offline list rebuilt from playable file URIs after restart");
+
+            JsonArray Reopen() => JsonNode.Parse(new Downloads(url, client).List())!["tracks"]!.AsArray();
+            const string first = "12345678901234567890";
+            var linked = JsonNode.Parse(await downloads.Save("https://test.invalid/link?token=private",
+                Update, default, first, "../Artist - Track"))!;
+            Check((string?)linked["title"] == "Artist - Track" && (string?)linked["trackId"] == first,
+                "track name sanitized and linked with full precision");
+            await downloads.Save(new Uri(song).AbsoluteUri, Update, default, "42", "Artist - Track");
+            tracks = Reopen();
+            Check(tracks.Count == 4 && tracks.Count(t => t!["trackId"] != null) == 2 &&
+                tracks.Any(t => (string?)t!["title"] == "Artist - Track" && (string?)t!["trackId"] == first) &&
+                tracks.Any(t => (string?)t!["title"] == "Artist - Track (2)" && (string?)t!["trackId"] == "42"),
+                "duplicate titles associated by file after restart");
+            var index = Path.Combine(library, ".girlie-tracks.json");
+            var contents = File.ReadAllText(index);
+            Check(!contents.Contains("private") && !contents.Contains("test.invalid") && !contents.Contains("Artist"),
+                "index excludes source links and names");
+            if (OperatingSystem.IsLinux())
+                Check(File.GetUnixFileMode(index) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "private index");
+            var duplicate = Path.Combine(library, "Artist - Track (2).flac");
+            Check(File.ReadAllBytes(duplicate).SequenceEqual(original), "link leaves FLAC unchanged");
+            File.Delete(Path.Combine(library, "Artist - Track.flac"));
+            File.SetLastWriteTimeUtc(duplicate, DateTime.UtcNow.AddDays(-1));
+            Check(Reopen().All(t => t!["trackId"] == null), "deleted and changed files lose their checkmarks");
+            File.WriteAllText(index, "{broken");
+            var unlinked = JsonNode.Parse(await downloads.Save(new Uri(song).AbsoluteUri,
+                Update, default, "99", "Still playable"))!;
+            Check(unlinked["warning"] != null && unlinked["trackId"] == null &&
+                File.ReadAllText(index) == "{broken" && Reopen().Any(t => (string?)t!["title"] == "Still playable"),
+                "an unreadable index leaves saves playable and reports a warning");
         }
         finally { root.Delete(true); }
     }

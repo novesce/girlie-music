@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Text.Json.Nodes;
+using System.Text.Json;
+using Avalonia.Media;
+
+namespace GirlieMusic;
+
+internal static class Settings
+{
+    private static readonly string Root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+    private static readonly string FileName = Path.Combine(Root, "girlie-music", "preferences.json");
+    public static JsonObject Defaults() => new()
+    {
+        ["market"] = "th",
+        ["accent"] = "#ffadd3",
+        ["level"] = .7,
+        ["scalePercent"] = 100,
+        ["compact"] = false,
+        ["showHero"] = true,
+        ["showSide"] = true,
+        ["rememberVolume"] = true,
+        ["historyEnabled"] = true,
+        ["autoplay"] = true,
+        ["allowPreviews"] = false,
+        ["restoreApple"] = false,
+        ["keys"] = new JsonObject(),
+        ["profiles"] = new JsonArray(),
+        ["discordEnabled"] = false,
+        ["discordLocal"] = false,
+        ["discordArt"] = true,
+        ["discordId"] = "1582405750058254399"
+    };
+    public static string Accent(string raw)
+    {
+        if (!Color.TryParse(raw, out var color)) return "#ffadd3";
+        var hsl = color.ToHsl();
+        return hsl.L >= .68 ? raw : new HslColor(1, hsl.H, hsl.S, .72).ToRgb().ToString();
+    }
+    public static JsonObject Read()
+    {
+        var settings = Defaults();
+        try
+        {
+            if (File.Exists(FileName))
+            {
+                if (JsonNode.Parse(File.ReadAllText(FileName)) is JsonObject data)
+                {
+                    foreach (var entry in data)
+                        if (entry.Value != null && (settings[entry.Key] == null ||
+                            entry.Value.GetValueKind() == settings[entry.Key]!.GetValueKind() ||
+                            entry.Value.GetValueKind() is JsonValueKind.True or JsonValueKind.False &&
+                                settings[entry.Key]!.GetValueKind() is JsonValueKind.True or JsonValueKind.False))
+                            settings[entry.Key] = entry.Value.DeepClone();
+                }
+                return settings;
+            }
+            // Import ordinary appearance and playback preferences once. No
+            // browser data or sign-in state is imported into the new player.
+            var old = Path.Combine(Root, "Novesce", "girlie-music.conf");
+            if (File.Exists(old)) foreach (var line in File.ReadLines(old))
+            {
+                var fields = line.Split('=', 2);
+                if (fields.Length != 2 || fields[0] == "restoreApple" || settings[fields[0]] is not { } value) continue;
+                string s = fields[1].Trim();
+                if (s.StartsWith('"') && s.EndsWith('"') && s.Length > 1) s = s[1..^1].Replace("\\\"", "\"");
+                switch (value.GetValueKind())
+                {
+                    case JsonValueKind.String: settings[fields[0]] = s; break;
+                    case JsonValueKind.Number:
+                        if (double.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out var d) && double.IsFinite(d))
+                            settings[fields[0]] = d;
+                        break;
+                    case JsonValueKind.Array:
+                    case JsonValueKind.Object:
+                        try { if (JsonNode.Parse(s) is { } copy && copy.GetValueKind() == value.GetValueKind()) settings[fields[0]] = copy; }
+                        catch (JsonException) { }
+                        break;
+                    default: if (bool.TryParse(s, out var flag)) settings[fields[0]] = flag; break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        return settings;
+    }
+    public static bool Write(JsonObject prefs)
+    {
+        var temp = FileName + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            var dir = Path.GetDirectoryName(FileName)!;
+            if (OperatingSystem.IsLinux()) Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            File.WriteAllText(temp, prefs.ToJsonString());
+            if (OperatingSystem.IsLinux()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Move(temp, FileName, true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+}
