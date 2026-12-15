@@ -5,10 +5,9 @@ the catalog, browse your Apple Library, build playlists, control playback
 with your desktop media keys and play saved FLAC files offline.
 
 The desktop interface, library, queue, downloads and MPRIS controls are
-written in C# with .NET 10 and Avalonia. Apple Music streaming uses Apple’s
-web player in a separate, sandboxed Google Chrome app window. Girlie
-normally keeps that window minimized. Small JavaScript adapters connect
-the desktop controls to the player. Offline playback uses libmpv and
+written in C# with .NET 10 and Avalonia. For streaming, Girlie runs Apple’s
+web player in a sandboxed Chrome process without a browser window. Small
+JavaScript adapters connect the desktop controls to the player. Offline playback uses libmpv and
 works without Chrome or an Apple Account.
 
 ## Install on Arch Linux or CachyOS
@@ -54,14 +53,21 @@ The interface prefers Noto Sans Thai and Noto Sans CJK JP when available.
    Enter your Apple Account details and verification code only in Apple’s
    sign-in form. Girlie uses a dedicated Chrome profile. Signing in to
    another browser or your regular Chrome profile leaves this session
-   unchanged. When upgrading from an older player, sign in again.
+   unchanged. After sign-in, Girlie closes the Apple window and reopens
+   your session in the background. If a session expires, Girlie prompts
+   you inside the app. Click **Sign in** to open Apple’s form.
 2. Open **Apple Library** with **Ctrl+1** to check your account and load
    songs in batches of 50. Songs without a matching Apple Music catalog
    ID cannot be queued from the library.
 3. Pick a song in **Discover**, **Top 50**, **Apple Library** or search
-   with **Ctrl+K**. Leave the Chrome player running while you listen.
-   You can use the Girlie window, your desktop’s media controls or the
-   mini player. **Radio** and Apple Music links open the player window.
+   with **Ctrl+K**. You can also paste an Apple Music song link, including
+   an album link with a song ID in `?i=`, and press Enter. Girlie plays
+   the song directly and keeps your queued songs.
+
+Normal playback, media keys and track changes stay in Girlie. **Apple Library
+→ Account**, **Radio**, **Open in Apple Music** and links to whole albums or
+playlists open a visible Apple window. Switching to that window stops the
+current stream. Choose another song in Girlie to return to windowless playback.
 
 Full songs require an active Apple Music subscription, an authorized
 player session and support for protected playback. The region button

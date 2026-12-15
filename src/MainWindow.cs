@@ -89,7 +89,12 @@ internal sealed partial class MainWindow : Window
         media = new DesktopMedia((action, value) => Dispatcher.UIThread.Post(() => MediaCommand(action, value)));
         apple.Changed += PlayerChanged;
         apple.Issue += Toast;
-        apple.LoginRequired += SignIn;
+        apple.LoginRequired += () =>
+        {
+            if (closing) return;
+            Navigate("Apple Music");
+            Toast("Sign in to Apple Music to continue this song.");
+        };
         apple.Finished += () => { if (!isLocal) Advance(false, true); };
         apple.LibraryResult += result =>
         {
@@ -215,11 +220,37 @@ internal sealed partial class MainWindow : Window
     }
     private void Search(string text)
     {
-        query = text.Trim();
+        var input = text.Trim();
+        switch (CatalogLink.Parse(input, out var id))
+        {
+            case CatalogTarget.Song:
+                // A single-track selection leaves the explicit queue intact.
+                PlayFrom([CatalogLink.Track(id, KnownSongs())], 0);
+                search.Text = page == "Search" ? query : "";
+                Focus();
+                return;
+            case CatalogTarget.InvalidSong:
+                Toast("Check the Apple Music song link and try again.");
+                return;
+            case CatalogTarget.Browse:
+                OpenApple(input);
+                return;
+        }
+        query = input;
         if (query.Length == 0) { Navigate("Discover"); return; }
-        if (MusicSurface.IsMusic(query)) { OpenApple(query); return; }
         searchError = ""; results = []; searching = true;
         Navigate("Search"); Send("search", new { market = Market, query });
+    }
+    private IEnumerable<JsonObject> KnownSongs()
+    {
+        yield return apple.Track;
+        foreach (var song in library.Concat(results).Concat(charts)) yield return song;
+        foreach (var key in new[] { "favorites", "queue", "history" })
+            if (db[key] is JsonArray songs)
+                foreach (var song in songs.OfType<JsonObject>()) yield return song;
+        foreach (var playlist in Items(db["playlists"]))
+            if (playlist["tracks"] is JsonArray tracks)
+                foreach (var song in tracks.OfType<JsonObject>()) yield return song;
     }
     private void FetchLibrary(bool more = false)
     {
@@ -233,7 +264,7 @@ internal sealed partial class MainWindow : Window
     {
         if (apple.Authorized) { Navigate("Apple Music"); return; }
         login = true;
-        Run(apple.SessionError != "" ? apple.Retry() : apple.SignIn());
+        Run(apple.SignIn());
         AccountUI();
     }
     private void OpenApple(string url)
@@ -257,7 +288,7 @@ internal sealed partial class MainWindow : Window
             authorized = apple.Authorized;
             if (authorized)
             {
-                if (login) { login = false; Run(apple.Hide()); Activate(); }
+                if (login) { login = false; Activate(); }
                 prefs["restoreApple"] = true; Settings.Write(prefs);
                 if (page == "Apple Music" && library.Count == 0) FetchLibrary();
             }
@@ -319,7 +350,8 @@ internal sealed partial class MainWindow : Window
     {
         search = Input("Search songs and artists");
         search.Text = page == "Search" ? query : "";
-        search.MaxLength = 200; search.BorderThickness = new(0); search.Background = Brushes.Transparent;
+        // Percent-encoded titles can make shared links much longer than a text search.
+        search.MaxLength = 4096; search.BorderThickness = new(0); search.Background = Brushes.Transparent;
         search.Padding = new(0, 7);
         search.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Search(search.Text ?? ""); e.Handled = true; } };
         var bar = Card(Line("Auto,*,Auto", Icon("search", 20, "#bdb3cc"), search, Txt(KeyFor("find"), 12, "#a89db6")), "#211d29", 0);

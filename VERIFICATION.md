@@ -20,7 +20,8 @@ session and a silent libmpv output. Check the output for skipped codec
 tests if FFmpeg or ffprobe is missing. The second command tests the three
 Apple player adapters with simulated page and MusicKit responses.
 
-- **Apple Music** checks the sign-in prompt, resuming the requested song,
+- **Apple Music** checks windowless playback and reconnection, the explicit
+  sign-in window, resuming the requested song, parsing shared song links,
   matching the subscription storefront while keeping the selected chart
   region, rejecting non-player origins, reconnecting after the player
   closes, handling previews and loading library metadata.
@@ -50,6 +51,14 @@ The installed desktop process registered its MPRIS service and loaded
 Avalonia. Its process mappings contained no Qt libraries.
 
 ## Live subscription playback
+
+On KDE Wayland, a cold launch with a saved Apple session followed by Play
+and Next registered only the Girlie window with the window manager.
+PipeWire reported active, unmuted stereo output for both selections.
+Playback was paused after the check. An independent test with a fresh
+profile and `--sign-in` opened the Apple form in a visible window.
+
+### Earlier check of subscription duration
 
 A subscriber signed in through the dedicated Apple Music window and
 started a song in the desktop client. The player reported 200.08 seconds.

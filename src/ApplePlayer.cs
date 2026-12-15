@@ -8,11 +8,11 @@ namespace GirlieMusic;
 internal interface IMusicSurface : IAsyncDisposable
 {
     bool IsOpen { get; }
+    bool Interactive { get; }
     event Action? DocumentChanged;
-    Task Navigate(string url);
+    Task Navigate(string url, bool interactive);
     Task<JsonNode?> Evaluate(string script, bool isolated = false);
     Task Show();
-    Task Hide();
 }
 
 // All state below belongs to the desktop UI thread. The guest player's sign-in
@@ -37,7 +37,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private readonly SemaphoreSlim navigation = new(1);
     private SynchronizationContext? ui;
     private Task? poller;
-    private bool active, navigating, attached, checkedSession, requestedLogin;
+    private bool active, navigating, attached, checkedSession, requestedLogin, loginWindow;
     private bool pending, resumeAfterLogin, changedStore, fetching, startingLibrary;
     private int document, serial, librarySerial;
     private long checkBy, loginBy, playBy, fetchBy, grace, lastRead;
@@ -126,21 +126,24 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Wake();
     }
 
-    private async Task Open(string url, bool ensure = false)
+    private async Task Open(string url, bool ensure = false, bool? interactive = null)
     {
         ui ??= SynchronizationContext.Current;
         await navigation.WaitAsync();
         try
         {
-            if (lifetime.IsCancellationRequested || (ensure && active && surface.IsOpen)) return;
+            if (lifetime.IsCancellationRequested) return;
+            if (ensure && active && surface.IsOpen &&
+                (interactive == null || interactive == surface.Interactive)) return;
             navigating = active = true;
             Authorized = false;
+            Duration = Position = 0;
             SessionError = "";
             ResetDocument();
             Publish();
             try
             {
-                await surface.Navigate(url).WaitAsync(TimeSpan.FromSeconds(35), lifetime.Token);
+                await surface.Navigate(url, interactive == true).WaitAsync(TimeSpan.FromSeconds(35), lifetime.Token);
                 poller ??= Poll();
             }
             catch (Exception)
@@ -166,39 +169,34 @@ internal sealed class ApplePlayer : IAsyncDisposable
             return;
         }
         await Stop();
-        await Open(url);
-        if (active) await Show();
+        loginWindow = requestedLogin = false;
+        await Open(url, interactive: true);
+        if (active) await FocusWindow();
     }
 
     public async Task SignIn()
     {
-        await EnsurePlayer();
-        if (!active || Authorized) return;
+        if (Authorized) return;
+        loginWindow = true;
+        await Open(Home, ensure: true, interactive: true);
+        if (!active || !loginWindow || !surface.Interactive) return;
         requestedLogin = true;
         loginBy = Now + 30000;
         Publish();
-        await Show();
+        await FocusWindow();
         Wake();
     }
 
-    public async Task Retry()
-    {
-        await Open(Home);
-        if (active) await SignIn();
-    }
     public async Task Show()
     {
-        await EnsurePlayer();
-        if (!active) return;
+        if (!surface.Interactive) await Stop();
+        await Open(Home, ensure: true, interactive: true);
+        if (active) await FocusWindow();
+    }
+    private async Task FocusWindow()
+    {
         try { await surface.Show(); }
         catch (Exception) { Fail("Couldn’t show the Apple Music window. Try again."); }
-    }
-    public async Task Hide()
-    {
-        requestedLogin = false;
-        if (!surface.IsOpen) return;
-        try { await surface.Hide(); }
-        catch (Exception) { Issue?.Invoke("Couldn’t hide the Apple Music window."); }
     }
 
     public async Task PlayTrack(JsonObject song)
@@ -210,13 +208,14 @@ internal sealed class ApplePlayer : IAsyncDisposable
             return;
         }
         serial++;
+        loginWindow = requestedLogin = false;
         changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
         Position = Duration = 0;
         Track = song;
         pending = true;
         playBy = Now + 30000;
         Publish();
-        await EnsurePlayer();
+        await Open(Home, ensure: true, interactive: false);
         Wake();
     }
 
@@ -302,7 +301,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (lifetime.IsCancellationRequested) return;
         serial++;
         document++;
-        active = attached = requestedLogin = pending = resumeAfterLogin = Playing = Authorized = false;
+        active = attached = loginWindow = requestedLogin = pending = resumeAfterLogin = Playing = Authorized = false;
         Position = Duration = 0;
         ProtectedAudio = Preview = false;
         AccountStatus = "unknown";
@@ -382,6 +381,14 @@ internal sealed class ApplePlayer : IAsyncDisposable
         {
             requestedLogin = false;
             grace = 0;
+            // Chrome persists the Apple session when it exits. Reopen it
+            // without windows before loading the library or resuming a song.
+            if (loginWindow && surface.Interactive)
+            {
+                loginWindow = false;
+                await Open(Home, interactive: false);
+                return;
+            }
             if (resumeAfterLogin)
             {
                 resumeAfterLogin = false;
@@ -471,7 +478,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
         }
         var title = Text(media["title"]);
         bool selected = catalogId.Length > 0 && catalogId == Track["id"]?.ToString();
-        if (!selected && title.Length > 0 && title != Text(Track["title"]))
+        bool fill = (bool?)Track["pendingMetadata"] == true && (selected || catalogId.Length == 0);
+        if (title.Length > 0 && (fill || (!selected && title != Text(Track["title"]))))
         {
             var art = Text(media["artwork"]);
             if (!Uri.TryCreate(art, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
@@ -479,12 +487,12 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) art = "";
             Track = new()
             {
-                ["id"] = "",
+                ["id"] = fill ? Text(Track["id"]) : "",
                 ["title"] = title,
                 ["artist"] = Text(media["artist"]),
                 ["album"] = Text(media["album"]),
                 ["artwork"] = art,
-                ["url"] = Home,
+                ["url"] = fill ? Text(Track["url"]) : Home,
                 ["duration"] = Duration
             };
         }

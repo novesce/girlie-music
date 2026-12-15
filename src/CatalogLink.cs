@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Text.Json.Nodes;
+
+namespace GirlieMusic;
+
+internal enum CatalogTarget { Search, Browse, Song, InvalidSong }
+
+internal static class CatalogLink
+{
+    private static bool ValidId(string id) =>
+        id.Length is > 0 and <= 20 && id[0] != '0' && id.All(char.IsAsciiDigit);
+
+    // Handle explicit song links before handing album and playlist pages to
+    // the browser. The last path component of an album link is the album ID.
+    public static CatalogTarget Parse(string input, out string songId)
+    {
+        songId = "";
+        if (!MusicSurface.IsMusic(input)) return CatalogTarget.Search;
+        if (input.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c == '\\'))
+            return CatalogTarget.InvalidSong;
+
+        var uri = new Uri(input);
+        var path = uri.AbsolutePath.TrimEnd('/').Split('/');
+        int kind = path.Length > 1 && path[1].Length == 2 && path[1].All(char.IsAsciiLetter) ? 2 : 1;
+        if (path.Length <= kind || path[kind] is not ("song" or "album")) return CatalogTarget.Browse;
+        string? item = null;
+        foreach (var field in uri.Query.TrimStart('?').Split('&'))
+        {
+            var parts = field.Split('=', 2);
+            if (Uri.UnescapeDataString(parts[0]) != "i") continue;
+            if (item != null || parts.Length != 2 || !ValidId(parts[1])) return CatalogTarget.InvalidSong;
+            item = parts[1];
+        }
+        bool album = path[kind] == "album";
+        if (album && item == null) return CatalogTarget.Browse;
+        if (path.Length - kind is not (2 or 3) || path[kind + 1] == "" || !ValidId(path[^1]))
+            return CatalogTarget.InvalidSong;
+        if (!album && item != null && item != path[^1]) return CatalogTarget.InvalidSong;
+        songId = item ?? path[^1];
+        return CatalogTarget.Song;
+    }
+
+    // Use the player's metadata for previously unseen songs. Keep tracking
+    // parameters and fragments from a pasted URL out of history and presence.
+    public static JsonObject Track(string id, IEnumerable<JsonObject> known)
+    {
+        if (!ValidId(id)) throw new ArgumentException("Choose an Apple Music song.");
+        return known.FirstOrDefault(track => track["id"]?.ToString() == id) ?? new JsonObject
+        {
+            ["id"] = id, ["title"] = "Apple Music song", ["url"] = $"https://music.apple.com/song/{id}",
+            ["pendingMetadata"] = true
+        };
+    }
+}

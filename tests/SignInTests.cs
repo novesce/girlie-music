@@ -32,6 +32,8 @@ internal static class SignInTests
     private sealed class Page : IMusicSurface
     {
         public bool IsOpen { get; private set; }
+        public bool Interactive { get; private set; }
+        public readonly List<bool> Modes = [];
         public bool Authorized, Dialog, Playing, Visible;
         public int Starts, SignIns;
         public readonly List<string> Pages = [];
@@ -43,9 +45,12 @@ internal static class SignInTests
             DocumentChanged?.Invoke();
         }
 
-        public Task Navigate(string url)
+        public Task Navigate(string url, bool interactive)
         {
             Pages.Add(url);
+            Modes.Add(interactive);
+            Interactive = interactive;
+            Visible = Dialog = false;
             IsOpen = true;
             DocumentChanged?.Invoke();
             return Task.CompletedTask;
@@ -61,6 +66,7 @@ internal static class SignInTests
                 {
                     ["status"] = Authorized ? "account" : Dialog ? "dialog" : "guest",
                     ["playing"] = Playing,
+                    ["title"] = Playing ? "Demo" : "",
                     ["duration"] = Playing ? 211d : 0d,
                     ["position"] = Playing ? 102d : 0d,
                     ["protectedAudio"] = Playing && Authorized
@@ -81,6 +87,7 @@ internal static class SignInTests
                     ["phase"] = phase,
                     ["serial"] = (int)args[0]!,
                     ["authorized"] = Authorized,
+                    ["catalogId"] = Playing ? "123" : "",
                     ["storefront"] = "us"
                 });
             }
@@ -94,8 +101,7 @@ internal static class SignInTests
             return Value(null);
         }
         private static Task<JsonNode?> Value(JsonNode? result) => Task.FromResult(result);
-        public Task Show() { Visible = true; return Task.CompletedTask; }
-        public Task Hide() { Visible = false; return Task.CompletedTask; }
+        public Task Show() { Check(Interactive, "only bring explicit windows forward"); Visible = true; return Task.CompletedTask; }
         public ValueTask DisposeAsync() => default;
     }
 
@@ -122,19 +128,21 @@ internal static class SignInTests
             if (player.Playing) started.TrySetResult();
         };
         var timeout = TimeSpan.FromSeconds(6);
-        await player.PlayTrack(new() { ["id"] = "123", ["title"] = "Demo" });
+        await player.PlayTrack(CatalogLink.Track("123", []));
         await login.Task.WaitAsync(timeout);
         Check(page.Starts == 0 && !page.Visible && !player.Playing, "guest cannot fall back to a preview");
         await player.SignIn();
         await dialog.Task.WaitAsync(timeout);
-        Check(page.SignIns == 1 && page.Visible && page.Pages.SequenceEqual(["https://music.apple.com/th/home"]),
+        Check(page.SignIns == 1 && page.Visible && page.Modes.SequenceEqual([false, true]),
             "request sign-in once from the player");
         page.Authorized = true;
         await started.Task.WaitAsync(timeout);
         Check(player.Authorized && player.ProtectedAudio && player.Duration == 211 && page.Starts == 1 &&
-              page.Pages.Count == 2 && page.Pages[1] == "https://music.apple.com/us/home" && player.Market == "th",
+              page.Modes.SequenceEqual([false, true, false, false]) &&
+              page.Pages.Last() == "https://music.apple.com/us/home" && player.Market == "th",
             "resume the original song on the subscription storefront and preserve chart region");
-        await player.Hide();
+        Check((string?)player.Track["title"] == "Demo" && (string?)player.Track["id"] == "123" &&
+              (string?)player.Track["url"] == "https://music.apple.com/song/123", "metadata after playing a song link");
         await player.Pause();
         Check(!player.Playing && !page.Visible && !page.Playing, "pause and hide");
         await player.Library(0);
@@ -151,5 +159,10 @@ internal static class SignInTests
         await player.Toggle();
         await restarted.Task.WaitAsync(timeout);
         Check(player.Authorized && player.Duration == 211, "reopen the player on the same song");
+        Check(!page.Interactive && !page.Visible, "reconnect without raising a window");
+        await player.Browse("https://music.apple.com/th/radio");
+        Check(page.Interactive && page.Visible, "explicit radio window");
+        await player.PlayTrack(new() { ["id"] = "123" });
+        Check(!page.Interactive && !page.Visible, "return to background for a catalog song");
     }
 }

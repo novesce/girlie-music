@@ -14,8 +14,8 @@ internal sealed class MusicSurface : IMusicSurface
     private Connection? connection;
     private string? session, frame;
     private int? world;
-    private int window;
-    private bool musicPage, disposed, visible;
+    private bool musicPage, disposed;
+    public bool Interactive { get; private set; }
     private int document;
     public event Action? DocumentChanged;
     public bool IsOpen => connection?.Running == true && session != null;
@@ -37,10 +37,20 @@ internal sealed class MusicSurface : IMusicSurface
             ?? throw new FileNotFoundException("Install Google Chrome for Apple Music or set GIRLIE_CHROME.");
     }
 
-    private async Task<bool> Start(string url)
+    private async Task<bool> Start(string url, bool interactive)
     {
-        if (IsOpen) return false;
-        if (connection != null) await connection.DisposeAsync();
+        if (IsOpen && Interactive == interactive) return false;
+        // Only one process may own the dedicated profile. Finish closing the
+        // previous one before switching between sign-in and playback modes.
+        if (connection != null)
+        {
+            var previous = connection;
+            connection = null;
+            session = frame = null;
+            await previous.DisposeAsync();
+            ObjectDisposedException.ThrowIf(disposed, this);
+        }
+        Interactive = interactive;
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "girlie-music", "player");
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -52,7 +62,7 @@ internal sealed class MusicSurface : IMusicSurface
         var home = path.Length == 8 && path.EndsWith("/home", StringComparison.Ordinal) &&
             char.IsAsciiLetterLower(path[1]) && char.IsAsciiLetterLower(path[2])
             ? "https://music.apple.com" + path : "https://music.apple.com/";
-        var c = new Connection(Chrome(), profile, home);
+        var c = new Connection(Chrome(), profile, home, interactive);
         connection = c;
         session = frame = null;
         musicPage = false;
@@ -94,8 +104,6 @@ internal sealed class MusicSurface : IMusicSurface
                 var targetId = (string)target["targetId"]!;
                 session = (string)(await c.Call("Target.attachToTarget", new { targetId, flatten = true }))["sessionId"]!;
                 await c.Call("Page.enable", null, session);
-                window = (int)(await c.Call("Browser.getWindowForTarget", new { targetId }))["windowId"]!;
-                await Visibility(visible);
                 // The home document may have committed before Page.enable.
                 if (frame == null)
                 {
@@ -110,14 +118,14 @@ internal sealed class MusicSurface : IMusicSurface
         throw new IOException("Close any other Girlie Music player windows and try again.");
     }
 
-    public async Task Navigate(string url)
+    public async Task Navigate(string url, bool interactive)
     {
         if (!IsMusic(url)) throw new ArgumentException("Choose an Apple Music link.");
         await navigation.WaitAsync();
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (await Start(url)) return;
+            if (await Start(url, interactive)) return;
             var c = connection!;
             int before = document;
             var result = await c.Call("Page.navigate", new { url }, session);
@@ -164,23 +172,11 @@ internal sealed class MusicSurface : IMusicSurface
         return reply["result"]?["value"];
     }
 
-    private async Task Visibility(bool show)
+    public async Task Show()
     {
-        visible = show;
-        if (disposed || !IsOpen) return;
-        var c = connection!;
-        try
-        {
-            await c.Call("Browser.setWindowBounds", new { windowId = window, bounds = new { windowState = show ? "normal" : "minimized" } });
-            if (show) await c.Call("Page.bringToFront", null, session);
-        }
-        catch (IOException) when (IsOpen)
-        {
-            if (show) await c.Call("Page.bringToFront", null, session);
-        }
+        if (disposed || !IsOpen || !Interactive) return;
+        await connection!.Call("Page.bringToFront", null, session);
     }
-    public Task Show() => Visibility(true);
-    public Task Hide() => Visibility(false);
     public async ValueTask DisposeAsync()
     {
         if (disposed) return;
@@ -198,7 +194,7 @@ internal sealed class MusicSurface : IMusicSurface
         public bool Running => !closed && !child.HasExited;
         public event Action<string, JsonObject, string?>? Message;
 
-        public Connection(string executable, string profile, string home)
+        public Connection(string executable, string profile, string home, bool interactive)
         {
             // Chrome uses file descriptors 3 and 4. This fixed shell command
             // only duplicates pipes. All paths and options are positional args.
@@ -214,8 +210,8 @@ internal sealed class MusicSurface : IMusicSurface
                 "-c", "exec 3<&0 4>&1 </dev/null >/dev/null; exec \"$@\"", "girlie-player", executable,
                 "--user-data-dir=" + profile, "--remote-debugging-pipe", "--app=" + home, "--disable-extensions",
                 "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync",
-                "--disable-features=HardwareMediaKeyHandling", "--start-minimized", "--window-size=1100,760",
-                "--class=GirliePlayer", "--gtk-version=3", "--ozone-platform=x11"
+                "--disable-features=HardwareMediaKeyHandling", "--window-size=1100,760",
+                "--class=GirliePlayer", "--gtk-version=3", interactive ? "--ozone-platform=x11" : "--headless"
             }) start.ArgumentList.Add(arg);
             child = Process.Start(start) ?? throw new IOException("Could not start the Apple Music player.");
             _ = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
