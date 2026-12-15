@@ -22,7 +22,7 @@ internal sealed partial class MainWindow
             Btn("Restore defaults", () => ConfirmPreference("Restore default preferences?",
                 "This resets appearance, playback, privacy and shortcuts. Your saved profiles and music will stay on this computer.",
                 "Reset all", ResetSettings), "reload"));
-        var general = Col(16, AppearanceSection(), PlaybackSection(), DiscordSection());
+        var general = Col(16, AppearanceSection(), PlaybackSection(), LosslessSection(), DiscordSection());
         var shortcuts = ShortcutSection();
         var columns = new Grid { RowSpacing = 16, ColumnSpacing = 16, Children = { general, shortcuts } };
         void LayoutColumns(bool split)
@@ -140,6 +140,27 @@ internal sealed partial class MainWindow
             PreferenceRule(), OptionRow("showHero", "Show featured banner on Discover", true),
             PreferenceRule(), OptionRow("showSide", "Show sidebar", true, true),
             PreferenceRule(), SidebarOpacityRow());
+    }
+
+    private Control LosslessSection()
+    {
+        var names = new ComboBox
+        {
+            ItemsSource = DownloadName.Templates,
+            SelectedIndex = Math.Max(0, Array.IndexOf(DownloadName.Templates, TextOf(prefs, "downloadTemplate"))),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetName(names, "Offline filename pattern");
+        names.SelectionChanged += (_, _) =>
+        {
+            if (names.SelectedItem is string value) { prefs["downloadTemplate"] = value; SaveSettings(); }
+        };
+        return PreferenceCard("lossless & offline", "download",
+            OptionRow("preferLossless", "Prefer lossless copies", false),
+            PageNote("Play saved tracks or matching FLAC, ALAC and PCM WAV sources first. Girlie uses Apple Music when no copy works."),
+            Btn("Manage sources", ManageSources, "link"),
+            PreferenceRule(), Txt("Offline filename pattern"), names,
+            PageNote("Applies to new downloads from song rows. Existing files keep their names."));
     }
 
     private Control PlaybackSection()

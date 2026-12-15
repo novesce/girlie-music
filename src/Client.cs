@@ -7,7 +7,8 @@ namespace GirlieMusic;
 internal sealed class Client
 {
     private readonly Catalog catalog = new();
-    private readonly Action<string, string, string> post;
+    internal delegate void Reply(string topic, string json, string error, CancellationToken token = default);
+    private readonly Reply post;
     private readonly Lazy<DiscordPresence> discord;
     private readonly Library library;
     private readonly Playback playback = new();
@@ -17,7 +18,7 @@ internal sealed class Client
     private readonly Task worker;
     private readonly Dictionary<string, (CancellationTokenSource cts, Task task)> active = [];
 
-    public Client(Action<string, string, string> post)
+    public Client(Reply post)
     {
         this.post = post;
         discord = new(() => new DiscordPresence(status =>
@@ -27,7 +28,7 @@ internal sealed class Client
         worker = Task.Run(Process);
     }
 
-    public void Dispatch(string topic, string json)
+    public void Dispatch(string topic, string json, LosslessTrack? reuse = null)
     {
         // UI thread. The serialized lane preserves the order of playlist and
         // transport actions. Network and audio file operations run independently.
@@ -54,11 +55,18 @@ internal sealed class Client
         if (topic == "cancelDownload") return;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = cts.Token;
+        var retained = topic == "download" ? reuse?.Retain() : null;
         var task = Task.Run(async () =>
         {
+            using var stream = retained;
             try
             {
                 var args = JsonNode.Parse(json)!.AsObject();
+                if (stream != null)
+                {
+                    post("downloadProgress", """{"stage":"Buffering audio","fraction":-1}""", "");
+                    args["source"] = await stream.FileForSave(token);
+                }
                 string payload = topic switch
                 {
                     "charts" or "search" => await catalog.Fetch(args, token),
@@ -66,11 +74,12 @@ internal sealed class Client
                     "download" => await new Downloads((string)args["music"]!).Save(
                         (string)args["source"]!, (stage, fraction) => post("downloadProgress",
                             new JsonObject { ["stage"] = stage, ["fraction"] = fraction }.ToJsonString(), ""),
-                        token, (string?)args["trackId"], (string?)args["trackName"]),
+                        token, (string?)args["trackId"], (string?)args["trackName"], buffered: stream?.Buffer != null),
                     _ => throw new InvalidOperationException("Unknown request.")
                 };
                 // A download that won the race with cancellation is already on disk.
-                if (topic == "download" || !token.IsCancellationRequested) post(topic, payload, "");
+                // A newer query can arrive while a result is queued on the UI thread.
+                post(topic, payload, "", topic == "download" ? default : token);
             }
             catch (Exception e)
             {
@@ -85,7 +94,7 @@ internal sealed class Client
                         "download" when e is not InvalidDataException => "Couldn’t save FLAC. Check the file, free space and folder permissions.",
                         _ => e.Message
                     };
-                    post(topic, "{}", message);
+                    post(topic, "{}", message, topic == "download" ? default : token);
                 }
             }
         });

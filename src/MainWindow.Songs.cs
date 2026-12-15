@@ -28,7 +28,7 @@ internal sealed partial class MainWindow
             "History" => Items(db["history"]),
             "Queue" => Items(db["queue"]),
             "Playlist" => Items(Playlist?["tracks"]),
-            "Search" => results,
+            "Search" or "Videos" => results,
             "Discover" or "Top 50" => charts,
             _ => []
         };
@@ -89,6 +89,11 @@ internal sealed partial class MainWindow
             var b = Btn(label, () => { CloseDialog(); action(); }, glyph);
             b.HorizontalAlignment = HorizontalAlignment.Stretch; b.HorizontalContentAlignment = HorizontalAlignment.Left;
             b.CornerRadius = new(3); menu.Children.Add(b);
+        }
+        if (PlaybackSource(song) != null)
+        {
+            bool prefer = Flag(prefs, "preferLossless");
+            Add(prefer ? "Play from Apple Music" : "Try lossless copy", "play", () => PlayCopy(song, !prefer));
         }
         Add("Play next", "next", () => Send("playNext", new { track = song }));
         Add("Add to queue", "queue", () => Send("enqueue", new { track = song }));
@@ -222,6 +227,7 @@ internal sealed partial class MainWindow
         var title = page switch { "Favorites" => "Girlie favorites", "Search" => "Results for “" + query + "”", "Playlist" => TextOf(Playlist, "name", "Playlist"), _ => page };
         var actions = Row(4);
         void Add(string text, Action action, string glyph = "", bool primary = false) => actions.Children.Add(Btn(text, action, glyph, primary));
+        if (page == "Search") Add("Videos", () => Navigate("Videos", searchFor: query), "video");
         if (page == "Top 50") Add("", () => FetchCharts(true), "reload");
         if (page == "Playlist")
         {

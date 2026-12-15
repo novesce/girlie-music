@@ -20,7 +20,7 @@ internal static class FlacEncoder
         "-format_whitelist", "wav,aiff,mov,mp4,m4a,3gp,3g2,mj2,ogg,flac,mp3,aac"
     ];
 
-    private sealed record Track(string Format, string Name, int Cover, int Bits, double Seconds);
+    internal sealed record Track(string Format, string Name, int Cover, int Bits, double Seconds, string Codec, int Rate);
 
     private static async Task Run(string tool, string[] args, Action<string> line, CancellationToken token)
     {
@@ -55,11 +55,11 @@ internal static class FlacEncoder
         }
     }
 
-    private static async Task<Track> Probe(string input, CancellationToken token)
+    internal static async Task<Track> Probe(string input, CancellationToken token, bool singleAudio = false)
     {
         var json = new StringBuilder();
         await Run("/usr/bin/ffprobe", [.. InputOptions, "-show_entries",
-            "format=format_name,duration:stream=index,codec_type,codec_name,channels,bits_per_raw_sample,bits_per_sample,duration:" +
+            "format=format_name,duration:stream=index,codec_type,codec_name,sample_rate,channels,bits_per_raw_sample,bits_per_sample,duration:" +
             "stream_disposition=attached_pic:format_tags=title,artist:stream_tags=title,artist",
             "-of", "json", "-i", input], text =>
             {
@@ -74,7 +74,11 @@ internal static class FlacEncoder
         JsonObject? audio = null;
         foreach (var stream in streams.OfType<JsonObject>())
         {
-            if ((string?)stream["codec_type"] == "audio") audio ??= stream;
+            if ((string?)stream["codec_type"] == "audio")
+            {
+                if (singleAudio && audio != null) throw new InvalidDataException(Invalid);
+                audio ??= stream;
+            }
             if ((string?)stream["codec_type"] != "video") continue;
             if ((int?)stream["disposition"]?["attached_pic"] != 1)
                 throw new InvalidDataException("Choose a music file without a video track.");
@@ -91,7 +95,9 @@ internal static class FlacEncoder
         bits = Math.Max(bits, (int?)audio["bits_per_sample"] ?? 0);
         double.TryParse((string?)audio["duration"] ?? (string?)format["duration"],
             NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds);
-        return new Track((string?)format["format_name"] ?? "", name, cover, bits, seconds);
+        int.TryParse(audio["sample_rate"]?.ToString(), out int rate);
+        return new Track((string?)format["format_name"] ?? "", name, cover, bits, seconds,
+            (string?)audio["codec_name"] ?? "", rate);
     }
 
     private static async Task Encode(string path, Track track, string? target,

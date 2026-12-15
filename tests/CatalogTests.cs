@@ -25,6 +25,17 @@ internal static class CatalogTests
            "trackViewUrl":"https://music.apple.com/th/song/example/6816859318"}
         ]}
         """;
+    private const string VideoSearch = """
+        {"results":[
+          {"kind":"music-video","trackId":6816859318,"trackName":"Music video","artistName":"Artist",
+           "trackTimeMillis":204070,"artworkUrl100":"https://is1-ssl.mzstatic.com/cover.jpg",
+           "trackViewUrl":"https://music.apple.com/th/music-video/example/6816859318?uo=4",
+           "previewUrl":"https://example.org/preview.m4v"},
+          {"kind":"song","trackId":123,"trackName":"Song","trackViewUrl":"https://music.apple.com/th/song/example/123"},
+          {"kind":"music-video","trackId":456,"trackName":"Mismatch","trackViewUrl":"https://music.apple.com/th/music-video/457"},
+          {"kind":"music-video","trackId":777,"trackName":"Untrusted","trackViewUrl":"https://example.org/th/music-video/777"}
+        ]}
+        """;
 
     private sealed class Stub : HttpMessageHandler
     {
@@ -62,13 +73,15 @@ internal static class CatalogTests
             var stub = new Stub();
             using var client = new HttpClient(stub);
             var catalog = new Catalog(client, folder.FullName);
-            JsonObject Fetch(string query = "", bool refresh = false, string market = "th", CancellationToken token = default)
+            JsonObject Fetch(string query = "", bool refresh = false, string market = "th", CancellationToken token = default,
+                             bool videos = false)
             {
-                var args = new JsonObject { ["market"] = market, ["query"] = query, ["refresh"] = refresh };
+                var args = new JsonObject { ["market"] = market, ["query"] = query, ["refresh"] = refresh, ["videos"] = videos };
                 return JsonNode.Parse(catalog.Fetch(args, token).GetAwaiter().GetResult())!.AsObject();
             }
 
             Reject<ArgumentException>(() => Fetch(market: "../"));
+            Reject<ArgumentException>(() => Fetch("  ", videos: true));
             Reject<ArgumentException>(() => Fetch(new string('ก', 171)));
             Reject<OperationCanceledException>(() => Fetch(token: new CancellationToken(true)));
             Check(stub.Requests.Count == 0, "invalid or cancelled requests do not hit the network");
@@ -99,6 +112,16 @@ internal static class CatalogTests
             Check(item["id"]!.GetValue<string>() == "6816859318" && item["album"]!.GetValue<string>() == "Album" &&
                 item["duration"]!.GetValue<int>() == 203 && item["explicit"]!.GetValue<bool>() &&
                 item["artwork"]!.GetValue<string>() == "", "search schema and artwork host validation");
+            stub.Body = VideoSearch;
+            var videos = Fetch("ABC & ก", videos: true)["tracks"]!.AsArray();
+            Check(stub.Requests.Last().AbsoluteUri == "https://itunes.apple.com/search?media=music&entity=musicVideo&country=th&limit=50&term=ABC%20%26%20%E0%B8%81",
+                "music-video search URL");
+            var video = videos.Single()!;
+            Check((string?)video["kind"] == "music-video" && (string?)video["id"] == "6816859318" &&
+                  (string?)video["url"] == "https://music.apple.com/th/music-video/example/6816859318" &&
+                  (string?)video["artwork"] == "https://is1-ssl.mzstatic.com/cover.jpg" &&
+                  (int?)video["duration"] == 204 && video["previewUrl"] == null, "video metadata without previews");
+            Check((string?)Fetch("songs")["tracks"]!.AsArray().Single()!["id"] == "123", "video results cannot enter a song list");
             Check(folder.GetFiles().Length == 1 && File.ReadAllText(cacheFile) == "{", "search does not write to disk");
             stub.Body = """{"results":[]}""";
             Check(Fetch("empty")["tracks"]!.AsArray().Count == 0, "empty search");
@@ -118,6 +141,7 @@ internal static class CatalogTests
             attempts = stub.Requests.Count;
             for (int i = 0; i < 20; i++) Fetch("example");
             Reject<HttpRequestException>(() => Fetch("over budget"));
+            Reject<HttpRequestException>(() => Fetch("over budget", videos: true));
             Check(stub.Requests.Count == attempts + 20, "local search limit");
         }
         finally { folder.Delete(true); }

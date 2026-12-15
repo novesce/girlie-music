@@ -59,6 +59,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
     public string SessionError { get; private set; } = "";
     public JsonObject Track { get; private set; } = new();
     public bool IsStation => Track["stationId"] != null;
+    public bool IsVideo => Text(Track["kind"]) == "music-video";
+    public int VideoWidth { get; private set; }
+    public int VideoHeight { get; private set; }
     public double Volume
     {
         get => volume;
@@ -91,12 +94,12 @@ internal sealed class ApplePlayer : IAsyncDisposable
     // notify desktop media controls when the user has paused the player.
     private readonly record struct Snapshot(JsonObject Track, double Position, double Duration, bool Playing,
         bool Preview, bool Protected, bool Loading, bool Checking, bool Authorized, bool SigningIn,
-        string AccountStatus, string SessionError);
+        string AccountStatus, string SessionError, int VideoWidth, int VideoHeight);
     private Snapshot previous;
     private void Publish()
     {
         var next = new Snapshot(Track, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
-            Checking, Authorized, SigningIn, AccountStatus, SessionError);
+            Checking, Authorized, SigningIn, AccountStatus, SessionError, VideoWidth, VideoHeight);
         if (next == previous || lifetime.IsCancellationRequested) return;
         previous = next;
         Changed?.Invoke();
@@ -119,6 +122,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (!active || lifetime.IsCancellationRequested) return;
         document++;
         attached = checkedSession = Playing = Preview = ProtectedAudio = false;
+        VideoWidth = VideoHeight = 0;
         AccountStatus = "unknown";
         lastRead = Now;
         checkBy = lastRead + 30000;
@@ -169,7 +173,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
             Issue?.Invoke("Choose a secure music.apple.com link.");
             return;
         }
-        await Stop();
+        await Stop(closeVideo: false);
         loginWindow = requestedLogin = false;
         await Open(url, interactive: true);
         if (active) await FocusWindow();
@@ -238,11 +242,13 @@ internal sealed class ApplePlayer : IAsyncDisposable
         loginWindow = requestedLogin = false;
         changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
         Position = Duration = 0;
+        VideoWidth = VideoHeight = 0;
         Track = selection;
         pending = true;
         playBy = Now + 30000;
         Publish();
-        await Open(Home, ensure: true, interactive: false);
+        await Open(Home, ensure: true, interactive: IsVideo);
+        if (active && IsVideo && surface.Interactive) await FocusWindow();
         Wake();
     }
 
@@ -286,16 +292,19 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (!attached || lifetime.IsCancellationRequested) return;
         try
         {
-            var ok = await surface.Evaluate($"globalThis.girlie?.control('{command}',{Number(value)})", true);
+            var ok = IsVideo
+                ? await surface.Evaluate($"globalThis.girlieKit?.videoControl('{command}',{Number(value)})")
+                : await surface.Evaluate($"globalThis.girlie?.control('{command}',{Number(value)})", true);
             if ((bool?)ok != true && command != "pause") Issue?.Invoke("Apple Music is not ready. Choose a song first.");
         }
         catch (Exception) { if (command != "pause") Issue?.Invoke("Apple Music is unavailable. Try again."); }
         Wake();
     }
 
-    public async Task Pause()
+    public Task Pause() => Pause(++serial);
+
+    private async Task Pause(int selection)
     {
-        int selection = ++serial;
         bool cancel = pending;
         pending = resumeAfterLogin = false;
         if (cancel && attached)
@@ -308,21 +317,33 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Playing = false;
         Publish();
     }
-    public async Task Stop()
+    public Task Stop() => Stop(closeVideo: true);
+
+    private async Task Stop(bool closeVideo)
     {
-        await Pause();
-        if (pending) return;
+        bool hide = closeVideo && IsVideo && (navigating || (surface.Interactive && surface.IsOpen));
+        int stopping = ++serial;
+        await Pause(stopping);
+        if (pending || stopping != serial) return;
         Track = new();
         Duration = Position = 0;
+        VideoWidth = VideoHeight = 0;
         Preview = ProtectedAudio = false;
         Publish();
+        // A switch to a local or external player should not leave a video
+        // window behind. Explicit browsing reuses the visible window instead.
+        if (hide && stopping == serial)
+        {
+            loginWindow = requestedLogin = false;
+            await Open(Home, ensure: true, interactive: false);
+        }
     }
     public Task Toggle() => pending || (Playing && surface.IsOpen) ? Pause() :
         IsStation ? Play(Track) :
-        attached && surface.IsOpen && Duration > 0 && (!Preview || AllowPreviews)
+        attached && surface.IsOpen && Duration > 0 && (!Preview || (AllowPreviews && !IsVideo))
             ? Control("toggle") : PlayTrack(Track);
-    public Task Next() => IsStation ? Task.CompletedTask : Control("next");
-    public Task Previous() => IsStation ? Task.CompletedTask : Control("previous");
+    public Task Next() => IsStation || IsVideo ? Task.CompletedTask : Control("next");
+    public Task Previous() => IsStation || IsVideo ? Task.CompletedTask : Control("previous");
     public Task Seek(double seconds) => !IsStation && double.IsFinite(seconds) ? Control("seek", Math.Max(0, seconds)) : Task.CompletedTask;
 
     private void Fail(string message)
@@ -332,6 +353,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         document++;
         active = attached = loginWindow = requestedLogin = pending = resumeAfterLogin = Playing = Authorized = false;
         Position = Duration = 0;
+        VideoWidth = VideoHeight = 0;
         ProtectedAudio = Preview = false;
         AccountStatus = "unknown";
         SessionError = message;
@@ -349,7 +371,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
             {
                 if (active && !navigating)
                 {
-                    if (!surface.IsOpen) Fail("The Apple Music player closed. Open Apple Library to reconnect.");
+                    if (!surface.IsOpen) Fail(IsVideo ? "The video window closed. Press Play to reopen it."
+                        : "The Apple Music player closed. Open Apple Library to reconnect.");
                     else if ((!checkedSession && Now >= checkBy) || Now - lastRead > 30000)
                         Fail("Apple Music took too long to respond. Check the connection and retry.");
                     else
@@ -396,12 +419,15 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (info is not JsonObject media) { attached = false; return; }
         AccountStatus = Text(media["status"]);
         if (AccountStatus == "dialog") requestedLogin = false;
-        bool previews = AllowPreviews && !IsStation;
+        bool previews = AllowPreviews && !IsStation && !IsVideo;
         bool ready = Authorized || previews || (!Checking && AccountStatus == "guest");
         bool queue = pending && !SigningIn && ready;
         var id = queue ? Track["id"]?.ToString() ?? "" : "";
-        var station = queue && IsStation ? "," + JsonSerializer.Serialize(Text(Track["stationId"])) : "";
-        var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{JsonSerializer.Serialize(id)},{Bool(previews)}{station})");
+        var args = IsVideo
+            ? $"\"\",false,\"\",{JsonSerializer.Serialize(id)},{Number(volume)}"
+            : $"{JsonSerializer.Serialize(id)},{Bool(previews)}" +
+                (queue && IsStation ? "," + JsonSerializer.Serialize(Text(Track["stationId"])) : "");
+        var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{args})");
         if (Stale() || kit is not JsonObject status) return;
         lastRead = Now;
         Authorized = (bool?)status["authorized"] == true;
@@ -413,13 +439,16 @@ internal sealed class ApplePlayer : IAsyncDisposable
         {
             requestedLogin = false;
             grace = 0;
-            // Chrome persists the Apple session when it exits. Reopen it
-            // without windows before loading the library or resuming a song.
+            // An explicit video request keeps the visible player after sign-in.
+            // Library access and audio-only playback return to the background.
             if (loginWindow && surface.Interactive)
             {
                 loginWindow = false;
-                await Open(Home, interactive: false);
-                return;
+                if (!IsVideo || !resumeAfterLogin)
+                {
+                    await Open(Home, interactive: false);
+                    return;
+                }
             }
             if (resumeAfterLogin)
             {
@@ -446,6 +475,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
             }
         }
 
+        // Ignore unrelated audio and animation elements on the Apple page.
+        if (IsVideo) media = status["video"] as JsonObject ?? new();
         if (pending)
         {
             Publish();
@@ -471,7 +502,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 }
                 changedStore = true;
                 playBy = Now + 30000;
-                await Open($"https://music.apple.com/{store}/home");
+                await Open($"https://music.apple.com/{store}/home", interactive: IsVideo);
+                if (active && IsVideo && surface.Interactive) await FocusWindow();
                 return;
             }
             if (phase is "failed" or "storeError")
@@ -480,6 +512,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 Publish();
                 Issue?.Invoke(phase == "storeError" ? "Couldn’t check your Apple Music storefront. Try again."
                     : IsStation ? "Apple Music couldn’t start this station. Try another station or check your region."
+                    : IsVideo ? "Apple Music couldn’t start this video. Check your subscription and storefront."
                     : "Apple Music couldn’t start this song. Check your subscription and storefront.");
                 return;
             }
@@ -511,14 +544,16 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Preview = !ProtectedAudio && (bool?)media["preview"] == true;
         Position = (double?)media["position"] ?? 0;
         Duration = (double?)media["duration"] ?? 0;
-        if (Playing && Preview && !AllowPreviews && Track["id"] != null)
+        VideoWidth = IsVideo ? (int?)media["videoWidth"] ?? 0 : 0;
+        VideoHeight = IsVideo ? (int?)media["videoHeight"] ?? 0 : 0;
+        if (Playing && Preview && (IsVideo || !AllowPreviews) && Track["id"] != null)
         {
             await Pause();
             Issue?.Invoke("Apple Music is offering a preview. Check your subscription or choose another track.");
             return;
         }
         var title = Text(media["title"]);
-        bool selected = catalogId.Length > 0 && catalogId == Track["id"]?.ToString();
+        bool selected = IsVideo || (catalogId.Length > 0 && catalogId == Track["id"]?.ToString());
         bool fill = (bool?)Track["pendingMetadata"] == true && (selected || catalogId.Length == 0);
         if (title.Length > 0 && (fill || (!selected && title != Text(Track["title"]))))
         {
@@ -526,6 +561,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
             if (!Uri.TryCreate(art, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
                 !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
                 !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) art = "";
+            bool video = IsVideo;
             Track = new()
             {
                 ["id"] = fill ? Text(Track["id"]) : "",
@@ -536,6 +572,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 ["url"] = fill ? Text(Track["url"]) : Home,
                 ["duration"] = Duration
             };
+            if (video) Track["kind"] = "music-video";
         }
         Publish();
         if ((bool?)media["blocked"] == true) Issue?.Invoke("Press Play again to continue.");

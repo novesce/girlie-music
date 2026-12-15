@@ -8,8 +8,13 @@ internal sealed partial class MainWindow
     private string SourceLabel()
     {
         var rate = local.Format.SampleRate;
-        var type = TextOf(current, "url").EndsWith(".wav", StringComparison.OrdinalIgnoreCase) ? "WAV" : "FLAC";
-        return rate > 0 ? $"{type}  ·  {rate / 1000d:0.###} kHz" : type + "  ·  Offline";
+        if (lossless is { } track)
+        {
+            if (rate <= 0) rate = track.Rate;
+            var bits = track.Bits > 0 ? $" · {track.Bits}-bit" : "";
+            return track.Codec + bits + (rate > 0 ? $" · {rate / 1000d:0.###} kHz" : "");
+        }
+        return rate > 0 ? $"FLAC  ·  {rate / 1000d:0.###} kHz" : "FLAC  ·  Offline";
     }
 
     private void AudioDetails()
@@ -22,7 +27,7 @@ internal sealed partial class MainWindow
         {
             if (value.Length != 0) rows.Children.Add(Line("120,*", Txt(label, 14, "#bcb8c2"), Txt(value, 14, Accent)));
         }
-        Detail("Source", isLocal ? "Local file" : apple.IsStation ? "Apple Music Radio" :
+        Detail("Source", lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
             apple.Preview ? "Apple Music preview" : "Apple Music");
         Detail("Album", TextOf(current, "album"));
         if (duration > 0) Detail("Duration", TimeText(duration));
@@ -31,6 +36,13 @@ internal sealed partial class MainWindow
             Detail("Format", SourceLabel());
             int channels = local.Format.Channels;
             if (channels > 0) Detail("Channels", channels switch { 1 => "Mono", 2 => "Stereo", _ => channels.ToString() });
+            if (lossless?.Buffer != null) Detail("Buffer", lossless.Complete ? "Complete" : "Streaming");
+            rows.Children.Add(PageNote("This is the source format. Bluetooth or your output device may change the signal."));
+        }
+        else if (isVideo)
+        {
+            if (apple.VideoWidth > 0) Detail("Resolution", $"{apple.VideoWidth} × {apple.VideoHeight}");
+            rows.Children.Add(Btn("Show video", () => { CloseDialog(); Run(apple.Show()); }, "video"));
         }
         else
         {

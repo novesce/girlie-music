@@ -44,7 +44,7 @@ internal sealed partial class MainWindow
             void UpdateMenu()
             {
                 miniItem.Header = mini ? "Full player" : "Mini player";
-                transport.Header = playing || (!isLocal && apple.Loading) ? "Pause" : "Play";
+                transport.Header = playing || loading ? "Pause" : "Play";
             }
             // Some Linux panels cache the menu without sending NeedsUpdate.
             refreshTray = UpdateMenu;

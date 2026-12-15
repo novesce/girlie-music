@@ -80,12 +80,15 @@ internal sealed partial class MainWindow : Window
         overlay.PointerPressed += (_, e) => { if (e.Source == overlay) CloseDialog(); };
         banner.PointerPressed += (_, _) => banner.IsVisible = false;
         fade.Tick += (_, _) => { fade.Stop(); banner.IsVisible = false; };
-        client = new Client((topic, json, error) => Dispatcher.UIThread.Post(() =>
+        client = new Client((topic, json, error, token) => Dispatcher.UIThread.Post(() =>
         {
-            if (!closing) Reply(topic, JsonNode.Parse(json) as JsonObject ?? new(), error);
+            if (!closing && !token.IsCancellationRequested) Reply(topic, JsonNode.Parse(json) as JsonObject ?? new(), error);
         }));
-        local = new LocalPlayer(() => Dispatcher.UIThread.Post(() => { if (isLocal && !closing) Advance(false, true); }),
-            message => Dispatcher.UIThread.Post(() => Toast(message)));
+        local = new LocalPlayer(() => Dispatcher.UIThread.Post(() =>
+            {
+                if (isLocal && !closing && !loading && !playing && lossless?.Failed != true) Advance(false, true);
+            }),
+            message => Dispatcher.UIThread.Post(() => LocalFailure(message)));
         media = new DesktopMedia((action, value) => Dispatcher.UIThread.Post(() => MediaCommand(action, value)));
         apple.Changed += PlayerChanged;
         apple.Issue += Toast;
@@ -102,14 +105,20 @@ internal sealed partial class MainWindow : Window
             if (closing) return;
             long now = Environment.TickCount64;
             if (sleepAt > 0 && now >= sleepAt) { sleepAt = 0; Pause(); Toast("Sleep timer finished"); }
-            if (isLocal) UpdatePlayback();
+            if (lossless?.Failed == true)
+            {
+                ReleaseLocal();
+                Toast("The audio transfer stopped early. Check the connection and try again.");
+                UpdatePlayback();
+            }
+            else if (isLocal) UpdatePlayback();
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
         ConfigurePlayer();
         bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
-        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Apple Favorites" : "Discover";
+        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Apple Favorites" : args.Contains("--videos") ? "Videos" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
@@ -133,10 +142,12 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        switching?.Cancel();
         DisposeTray();
         pulse.Stop(); fade.Stop(); sourceCts?.Cancel(); Hide();
         Settings.Write(prefs);
         media.Dispose();
+        ReleaseLocal();
         local.Dispose();
         try { await Task.WhenAll(apple.DisposeAsync().AsTask(), client.Close()).WaitAsync(TimeSpan.FromSeconds(7)); }
         catch (Exception) { /* Exit even if an external process has stopped responding. */ }
@@ -172,9 +183,9 @@ internal sealed partial class MainWindow : Window
         prefs["manifest"] = manifest;
         volume = .7; shuffle = false; repeat = 0; ApplySettings();
     }
-    private void Send(string topic, object? data = null)
+    private void Send(string topic, object? data = null, LosslessTrack? reuse = null)
     {
-        if (!closing) client.Dispatch(topic, data == null ? "{}" : JsonSerializer.Serialize(data));
+        if (!closing) client.Dispatch(topic, data == null ? "{}" : JsonSerializer.Serialize(data), reuse);
     }
     private void Reply(string topic, JsonObject data, string error)
     {
@@ -185,11 +196,12 @@ internal sealed partial class MainWindow : Window
                 gettingCharts = false; chartError = error;
                 if (error == "") charts = Items(data["tracks"]);
                 if (Flag(data, "stale")) Toast("Offline · showing saved charts");
-                if (page is "Discover" or "Top 50") RefreshPage();
+                if (page is "Discover" or "Top 50" || page == "Videos" && query == "") RefreshPage();
                 return;
             case "search":
+                if (page is not ("Search" or "Videos") || query == "") return;
                 searching = false; searchError = error; results = Items(data["tracks"]);
-                if (page == "Search") RefreshPage();
+                RefreshPage();
                 return;
         }
         if (error != "") { Toast(error); return; }
@@ -200,29 +212,30 @@ internal sealed partial class MainWindow : Window
         }
         if (topic == "playTrack")
         {
-            ReleaseLocal(); recorded = ""; hasSession = true;
-            Run(apple.PlayTrack(data));
+            SelectTrack(data);
         }
     }
     private void FetchCharts(bool refresh = false)
     {
         chartError = ""; gettingCharts = true;
         Send("charts", new { market = Market, refresh });
-        if (page is "Discover" or "Top 50") RefreshPage();
+        if (page is "Discover" or "Top 50" || page == "Videos" && query == "") RefreshPage();
     }
     private void Search(string text)
     {
         var input = text.Trim();
-        switch (CatalogLink.Parse(input, out var id))
+        var target = CatalogLink.Parse(input, out var id);
+        switch (target)
         {
+            case CatalogTarget.Video:
             case CatalogTarget.Song:
                 // A single-track selection leaves the explicit queue intact.
-                PlayFrom([CatalogLink.Track(id, KnownSongs())], 0);
-                search.Text = page == "Search" ? query : "";
+                PlayFrom([target == CatalogTarget.Video ? CatalogLink.Video(id, Market, KnownSongs()) : CatalogLink.Track(id, KnownSongs())], 0);
+                search.Text = page is "Search" or "Videos" ? query : "";
                 Focus();
                 return;
             case CatalogTarget.InvalidSong:
-                Toast("Check the Apple Music song link and try again.");
+                Toast("Check the Apple Music link and try again.");
                 return;
             case CatalogTarget.Browse:
                 if (CatalogLink.Collection(input) is { } item)
@@ -233,6 +246,7 @@ internal sealed partial class MainWindow : Window
                 else OpenApple(input);
                 return;
         }
+        if (page == "Videos") { Navigate("Videos", searchFor: input); return; }
         if (input.Length == 0) { Navigate("Discover"); return; }
         Navigate("Search", searchFor: input);
     }
@@ -258,8 +272,11 @@ internal sealed partial class MainWindow : Window
     {
         if (!MusicSurface.IsMusic(url)) { Toast("Choose an Apple Music link."); return; }
         login = false;
-        Stop();
-        Run(apple.Browse(url));
+        SwitchOutput(async _ =>
+        {
+            ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
+            await apple.Browse(url);
+        });
     }
     private string accountState = "";
     private bool wasApplePlaying;
@@ -268,7 +285,11 @@ internal sealed partial class MainWindow : Window
         if (closing) return;
         // A new play event in the Apple window should take over from
         // offline playback. Ignore updates while pausing the previous song.
-        if (isLocal && apple.Playing && !wasApplePlaying) ReleaseLocal();
+        if (isLocal && apple.Playing && !wasApplePlaying)
+        {
+            switching?.Cancel();
+            if (!openingSource) ReleaseLocal();
+        }
         wasApplePlaying = apple.Playing;
         if (authorized != apple.Authorized)
         {
@@ -312,6 +333,7 @@ internal sealed partial class MainWindow : Window
             "Preferences" => PreferencesPage(),
             "Apple Music" or "Apple Favorites" => CloudPage(),
             "Radio" => RadioPage(),
+            "Videos" => VideosPage(),
             _ => ExplorePage()
         };
         if (changed) Sweep(content.Child, backwards ? -1 : 1);

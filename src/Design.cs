@@ -10,6 +10,7 @@ internal sealed partial class MainWindow
         ["music"] = "M9 17V5l12-3v13M9 17a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0M21 15a3.5 3 0 1 1-7 0a3.5 3 0 1 1 7 0M9 9l12-3",
         ["compass"] = "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12M16 8l-2.4 5.6L8 16l2.4-5.6Z",
         ["chart"] = "M4 20v-7m5 7V4m6 16V8m5 12V2",
+        ["video"] = "M2 4H22V20H2ZM10 9L15 12L10 15Z",
         ["radio"] = "M9 8a5 5 0 0 0 0 8m6 0a5 5 0 0 0 0-8M6 4a10 10 0 0 0 0 16m12 0a10 10 0 0 0 0-16M13 12a1 1 0 1 0-2 0a1 1 0 1 0 2 0",
         ["star"] = "M12 2L15 8.4L22 9.3L16.8 14.2L18.2 21L12 17.7L5.8 21L7.2 14.2L2 9.3L9 8.4Z",
         ["heart"] = "M12 21L4 13C-3 5 7-1 12 6C17-1 27 5 20 13Z",
@@ -82,5 +83,6 @@ internal sealed partial class MainWindow
             ["history"] = ("Listening history", "Ctrl+D4"),
             ["chart"] = ("Top 50", "Ctrl+D5"),
             ["radio"] = ("Apple Music radio", "Ctrl+D6"),
+            ["videos"] = ("Music videos", "Ctrl+D9"),
         };
 }

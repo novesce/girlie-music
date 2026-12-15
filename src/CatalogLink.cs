@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
-internal enum CatalogTarget { Search, Browse, Song, InvalidSong }
+internal enum CatalogTarget { Search, Browse, Song, Video, InvalidSong }
 
 internal static class CatalogLink
 {
@@ -22,7 +22,7 @@ internal static class CatalogLink
         var uri = new Uri(input);
         var path = uri.AbsolutePath.TrimEnd('/').Split('/');
         int kind = path.Length > 1 && path[1].Length == 2 && path[1].All(char.IsAsciiLetter) ? 2 : 1;
-        if (path.Length <= kind || path[kind] is not ("song" or "album")) return CatalogTarget.Browse;
+        if (path.Length <= kind || path[kind] is not ("song" or "album" or "music-video")) return CatalogTarget.Browse;
         string? item = null;
         foreach (var field in uri.Query.TrimStart('?').Split('&'))
         {
@@ -37,7 +37,7 @@ internal static class CatalogLink
             return CatalogTarget.InvalidSong;
         if (!album && item != null && item != path[^1]) return CatalogTarget.InvalidSong;
         songId = item ?? path[^1];
-        return CatalogTarget.Song;
+        return path[kind] == "music-video" ? CatalogTarget.Video : CatalogTarget.Song;
     }
 
     public static AppleView? Collection(string input)
@@ -63,10 +63,21 @@ internal static class CatalogLink
     public static JsonObject Track(string id, IEnumerable<JsonObject> known)
     {
         if (!ValidId(id)) throw new ArgumentException("Choose an Apple Music song.");
-        return known.FirstOrDefault(track => track["id"]?.ToString() == id) ?? new JsonObject
+        return known.FirstOrDefault(track => track["id"]?.ToString() == id && (string?)track["kind"] != "music-video") ?? new JsonObject
         {
             ["id"] = id, ["title"] = "Apple Music song", ["url"] = $"https://music.apple.com/song/{id}",
             ["pendingMetadata"] = true
+        };
+    }
+
+    public static JsonObject Video(string id, string market, IEnumerable<JsonObject> known)
+    {
+        if (!ValidId(id) || market.Length != 2 || !market.All(char.IsAsciiLetterLower))
+            throw new ArgumentException("Choose an Apple Music video and storefront.");
+        return known.FirstOrDefault(track => track["id"]?.ToString() == id && (string?)track["kind"] == "music-video") ?? new JsonObject
+        {
+            ["id"] = id, ["kind"] = "music-video", ["title"] = "Apple Music video",
+            ["url"] = $"https://music.apple.com/{market}/music-video/{id}", ["pendingMetadata"] = true
         };
     }
 }

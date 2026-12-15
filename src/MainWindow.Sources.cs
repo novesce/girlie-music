@@ -143,13 +143,14 @@ internal sealed partial class MainWindow
             return Card(Col(10, row, PageNote(help, size: 13)), "#19151f", 15);
         }
 
-        var content = Col(15,
+        var content = Col(12,
             Line("*,Auto", Txt("Download sources", 23, bold: true), Btn("", CloseDialog, "close", hint: "Close")),
             PageNote("Click the arrow beside a song to save a matching copy as FLAC. Use unprotected audio you own or have permission to download."),
             Choice(true, "Music folder", folderName,
                 "Name files Artist - Title.flac or 123456.flac using the Apple Music song ID. Album folders can use Artist/Album/01 - Title.wav."),
             Choice(false, "Audio links", fileName,
                 "Map song IDs to direct HTTPS audio links in a JSON file. Links take priority over local matches. Apple Music page links won’t work."),
+            page == "Preferences" ? new Border() : OptionRow("preferLossless", "Prefer lossless copies during playback", false),
             progress, status, Line("*,Auto,Auto", new Border(), Btn("Close", CloseDialog), refresh));
         content.AttachedToVisualTree += (_, _) => { sourcesChanged += Show; Show(); };
         content.DetachedFromVisualTree += (_, _) => sourcesChanged -= Show;

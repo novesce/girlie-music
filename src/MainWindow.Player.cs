@@ -13,8 +13,14 @@ namespace GirlieMusic;
 internal sealed partial class MainWindow
 {
     private JsonObject localInfo = new();
-    private bool isLocal => TextOf(localInfo, "url") != "";
+    private LosslessTrack? lossless;
+    private bool openingSource;
+    private bool isLocal => localInfo.Count != 0;
+    private bool isVideo => !isLocal && apple.IsVideo;
+    private bool isStation => !isLocal && apple.IsStation;
+    private bool loading => isLocal ? openingSource || local.Loading : apple.Loading;
     private bool offline => TextOf(localInfo, "kind") == "download";
+    private bool direct => TextOf(localInfo, "kind") == "direct";
     private bool playing => isLocal ? local.Playing : apple.Playing;
     private double position => isLocal ? local.Position : apple.Position;
     private double duration => isLocal ? local.Duration : apple.Duration;
@@ -29,19 +35,106 @@ internal sealed partial class MainWindow
     private Border now = null!;
     private WindowState normalState;
     private Size normalSize;
-    private void PlayLocal(JsonObject info)
+    private CancellationTokenSource? switching;
+    private readonly SemaphoreSlim transition = new(1, 1);
+    private async void SwitchOutput(Func<CancellationToken, Task> start)
     {
-        Run(apple.Pause());
+        if (closing) return;
+        switching?.Cancel();
+        using var next = new CancellationTokenSource();
+        switching = next;
+        try
+        {
+            await transition.WaitAsync(next.Token);
+            try
+            {
+                next.Token.ThrowIfCancellationRequested();
+                await start(next.Token);
+            }
+            finally { transition.Release(); }
+        }
+        catch (OperationCanceledException) when (next.IsCancellationRequested) { }
+        catch (Exception) { if (!closing) Toast("Couldn’t switch playback. Choose a song and try again."); }
+        finally { if (switching == next) switching = null; }
+    }
+
+    private string? PlaybackSource(JsonObject song)
+    {
+        var saved = savedTracks.GetValueOrDefault(TextOf(song, "id"));
+        return saved != null ? TextOf(saved, "url") : SourceFor(song);
+    }
+
+    private void LocalFailure(string message)
+    {
+        if (closing || !isLocal || !local.Faulted) return;
+        ReleaseLocal(); UpdatePlayback(); Toast(message);
+    }
+
+    private void SelectTrack(JsonObject song) => SwitchOutput(async token =>
+    {
+        ReleaseLocal(); recorded = ""; hasSession = true;
+        bool preferCopy = Flag(song, "playCopy", Flag(prefs, "preferLossless"));
+        song.Remove("playCopy");
+        if (preferCopy && TextOf(song, "kind") != "music-video" && PlaybackSource(song) is { Length: > 0 } source)
+        {
+            if (await PlaySource(source, song, token)) return;
+            token.ThrowIfCancellationRequested();
+            Toast("Lossless copy unavailable. Using Apple Music.");
+        }
+        await apple.PlayTrack(song);
+    });
+
+    private void StreamLink(string link) => SwitchOutput(async token =>
+    {
+        ReleaseLocal(); hasSession = false; recorded = ""; Send("reset");
+        var info = new JsonObject { ["kind"] = "direct", ["title"] = "Audio stream", ["artist"] = "Direct link" };
+        if (!await PlaySource(link, info, token))
+            Toast("Use a direct link to unprotected FLAC, ALAC or PCM WAV audio.");
+    });
+
+    private async Task<bool> PlaySource(string source, JsonObject song, CancellationToken token)
+    {
+        await apple.Stop();
+        token.ThrowIfCancellationRequested();
+        localInfo = song.DeepClone().AsObject();
+        openingSource = true;
+        UpdatePlayback();
+        try
+        {
+            lossless = await LosslessTrack.Open(source, token);
+            token.ThrowIfCancellationRequested();
+            if (direct && lossless.Name.Length > 0 && !lossless.Name.Contains("://"))
+                localInfo["title"] = lossless.Name;
+            lossless.Play(local);
+            return true;
+        }
+        catch (InvalidDataException) { ReleaseLocal(); return false; }
+        catch (OperationCanceledException) { ReleaseLocal(); throw; }
+        finally { openingSource = false; UpdatePlayback(); }
+    }
+
+    private void PlayLocal(JsonObject info) => SwitchOutput(async token =>
+    {
+        await apple.Stop();
+        token.ThrowIfCancellationRequested();
         ReleaseLocal(); hasSession = false; Send("reset");
         localInfo = info;
         local.Play(TextOf(info, "url"));
         UpdatePlayback();
-    }
+    });
     private void ReleaseLocal()
     {
         if (!isLocal) return;
         local.Stop();
+        lossless?.Dispose();
+        lossless = null;
         localInfo = new();
+    }
+    private void PlayCopy(JsonObject song, bool useCopy)
+    {
+        var selection = song.DeepClone().AsObject();
+        selection["playCopy"] = useCopy;
+        PlayFrom([selection], 0);
     }
     private void PlayFrom(List<JsonObject> list, int index)
     {
@@ -57,7 +150,8 @@ internal sealed partial class MainWindow
     }
     private void Toggle()
     {
-        if (isLocal) local.Toggle();
+        if (openingSource || isLocal && local.Loading) Stop();
+        else if (isLocal) local.Toggle();
         else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
         else if (page == "Downloads")
         {
@@ -69,23 +163,37 @@ internal sealed partial class MainWindow
         else Toast("Choose a song first.");
         UpdatePlayback();
     }
-    private void Pause() { if (isLocal) local.Pause(); else Run(apple.Pause()); UpdatePlayback(); }
-    private void Stop()
+    private void Pause()
     {
-        ReleaseLocal(); Run(apple.Stop()); Send("reset"); hasSession = false; recorded = "";
+        if (openingSource || isLocal && local.Loading) { Stop(); return; }
+        if (isLocal) local.Pause();
+        else Run(apple.Pause());
         UpdatePlayback();
     }
+    private void Stop() => SwitchOutput(async _ =>
+    {
+        ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
+        await apple.Stop();
+        UpdatePlayback();
+    });
     private void Seek(double value)
     {
         value = Math.Clamp(value, 0, Math.Max(duration, 0));
-        if (isLocal) local.Seek(value); else Run(apple.Seek(value));
+        if (isLocal) local.Seek(value);
+        else Run(apple.Seek(value));
     }
     private void Advance(bool back = false, bool ended = false)
     {
         if (ended && !Flag(prefs, "autoplay", true) && repeat != 2) return;
-        if (!isLocal && apple.IsStation) { Toast("Choose a station in Radio to change channels."); return; }
+        if (isStation) { Toast("Choose a station in Radio to change channels."); return; }
         if (back && position > 4) { Seek(0); return; }
-        if (isLocal && (ended && repeat == 2 || !offline && back))
+        if (lossless != null && ended && repeat == 2) { lossless.Play(local); return; }
+        if (direct)
+        {
+            if (back) Seek(0);
+            return;
+        }
+        if (offline && ended && repeat == 2)
         {
             local.Play(TextOf(localInfo, "url")); return;
         }
@@ -160,12 +268,13 @@ internal sealed partial class MainWindow
         if (closing || play == null) return;
         var song = current;
         var id = TextOf(song, "id"); var title = TextOf(song, "title");
-        if (playing && !isLocal && id.Length > 0 && id != recorded)
+        if (playing && !offline && !direct && !isVideo && id.Length > 0 && id != recorded)
         {
             recorded = id;
             if (Flag(prefs, "historyEnabled", true)) Send("recent", new { track = song });
         }
-        var label = isLocal ? SourceLabel() :
+        var label = isLocal ? (loading ? "Buffering…" : SourceLabel()) :
+            isVideo ? (loading ? "Loading video…" : "Apple Music video") :
             apple.Loading ? "Loading Apple Music…" : apple.Preview ? "Apple Music preview" :
             apple.IsStation ? "Live  ·  Apple Music Radio" : apple.ProtectedAudio ? "Apple Music" : "";
         var key = $"{id}/{title}/{TextOf(song, "artist")}/{label}/{playing}";
@@ -199,18 +308,24 @@ internal sealed partial class MainWindow
                 }
             }
             art.Cursor = Hand;
-            art.PointerPressed += (_, _) => Navigate(offline ? "Downloads" : apple.IsStation ? "Radio" : "Apple Music");
-            now.Child = id.Length > 0 ? Line("Auto,*,Auto", art, details, mini ? Heart(song) : Row(0, Heart(song), DownloadButton(song))) :
+            art.PointerPressed += (_, _) =>
+            {
+                if (isVideo) Run(apple.Show());
+                else Navigate(offline || direct ? "Downloads" : isStation ? "Radio" : "Apple Music");
+            };
+            now.Child = direct && lossless != null && !mini ?
+                Line("Auto,*,Auto", art, details, Btn("", SaveStream, "download", hint: "Save stream as FLAC")) :
+                id.Length > 0 && !isVideo ? Line("Auto,*,Auto", art, details, mini ? Heart(song) : Row(0, Heart(song), DownloadButton(song))) :
                 Line("Auto,*", art, details);
-            bool showPause = playing || apple.Loading && !isLocal;
+            bool showPause = playing || loading;
             play.Content = Icon(showPause ? "pause" : "play", 21, Accent);
             ToolTip.SetTip(play, showPause ? "Pause" : "Play");
             AutomationProperties.SetName(play, showPause ? "Pause" : "Play");
             UpdateSongButtons();
         }
         if (!seeking) { seek.Maximum = Math.Max(1, duration); seek.Value = position; }
-        seek.IsEnabled = duration > 0 && (isLocal || !apple.IsStation);
-        elapsed.Text = TimeText(position); remaining.Text = !isLocal && apple.IsStation ? "LIVE" : TimeText(duration);
+        seek.IsEnabled = duration > 0 && !isStation;
+        elapsed.Text = TimeText(position); remaining.Text = isStation ? "LIVE" : TimeText(duration);
         UpdatePagePlayback(); Report();
     }
     private void Mini()

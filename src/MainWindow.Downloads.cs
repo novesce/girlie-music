@@ -115,7 +115,7 @@ internal sealed partial class MainWindow
     private void RequestTrackDownload(JsonObject song)
     {
         var id = TextOf(song, "id");
-        if (id.Length == 0) { Toast("Choose a song with a catalog match."); return; }
+        if (id.Length == 0 || TextOf(song, "kind") == "music-video") { Toast("Choose a song with a catalog match."); return; }
         if (downloading && id != downloadId && !savedTracks.ContainsKey(id))
         {
             Toast("A file is already being saved. Check Downloads for progress.");
@@ -123,7 +123,7 @@ internal sealed partial class MainWindow
         }
         if (!downloading && !savedTracks.ContainsKey(id))
         {
-            var source = SourceFor(song);
+            var source = TextOf(current, "id") == id && lossless != null ? lossless.Source : SourceFor(song);
             if (string.IsNullOrEmpty(source))
             {
                 Toast("No downloadable copy found. Set up sources in Downloads.");
@@ -173,11 +173,19 @@ internal sealed partial class MainWindow
         RefreshDownloads();
     }
 
+    private void SaveStream()
+    {
+        if (downloading) { Navigate("Downloads"); return; }
+        if (!direct || lossless == null) return;
+        StartDownload(lossless.Source);
+        Toast("Saving this stream as FLAC…");
+    }
+
     private void StartDownload(string source, JsonObject? song = null)
     {
         if (downloading) return;
         downloadId = TextOf(song, "id");
-        var name = string.Join(" - ", new[] { TextOf(song, "artist"), TextOf(song, "title") }.Where(s => s.Length > 0));
+        var name = song == null ? "" : DownloadName.Render(TextOf(prefs, "downloadTemplate"), song);
         downloading = true;
         cancellingDownload = downloadError = false;
         downloadMessage = "";
@@ -185,7 +193,8 @@ internal sealed partial class MainWindow
         downloadProgress = -1;
         transferChanged?.Invoke();
         UpdateDownloadButtons();
-        Send("download", new { source, music = musicFolder, trackId = downloadId, trackName = name });
+        var reuse = lossless?.Source == source ? lossless : null;
+        Send("download", new { source = reuse == null ? source : "", music = musicFolder, trackId = downloadId, trackName = name }, reuse);
     }
 
     private void CancelDownload()
@@ -223,8 +232,21 @@ internal sealed partial class MainWindow
 
         void Submit() => Save(link.Text?.Trim() ?? "");
         var save = Btn("Save FLAC", Submit, primary: true);
-        save.IsEnabled = false;
-        link.TextChanged += (_, _) => save.IsEnabled = !string.IsNullOrWhiteSpace(link.Text);
+        var stream = Btn("Stream", () =>
+        {
+            var url = link.Text?.Trim() ?? "";
+            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                Toast("Use a direct HTTPS audio link.");
+                return;
+            }
+            link.Clear();
+            downloadMessage = "";
+            transferChanged?.Invoke();
+            StreamLink(url);
+        }, "play", hint: "Stream FLAC, ALAC or PCM WAV");
+        save.IsEnabled = stream.IsEnabled = false;
+        link.TextChanged += (_, _) => save.IsEnabled = stream.IsEnabled = !string.IsNullOrWhiteSpace(link.Text);
         link.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; Submit(); }
@@ -236,7 +258,7 @@ internal sealed partial class MainWindow
             if (url != null) Save(url, true);
         }, "open");
         var cancel = Btn("Cancel", CancelDownload, "close");
-        var source = Line("*,Auto", link, save);
+        var source = Line("*,Auto,Auto", link, stream, save);
         var sourceButton = new Grid { Children = { choose, cancel } };
         var top = Line("Auto,*,Auto,Auto", Icon("download", 21, Accent), header, percent, sourceButton);
         var form = Card(Col(12, top, source, progress, note), padding: 20);
@@ -254,7 +276,7 @@ internal sealed partial class MainWindow
             progress.IsIndeterminate = downloading && downloadProgress < 0;
             progress.Value = Math.Max(0, downloadProgress);
             note.Text = downloadMessage.Length > 0 ? downloadMessage :
-                "Use Sources to match songs with your files. Apple Music subscription streams can’t be exported.";
+                "Stream FLAC, ALAC or WAV. Use Sources to match songs with files you can save.";
             note.Foreground = Ink(downloadMessage.Length == 0 ? "#c2bec7" : downloadError ? "#ffb3b9" : "#92e6bf");
         }
         form.AttachedToVisualTree += (_, _) => { transferChanged += Update; Update(); };

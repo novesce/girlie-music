@@ -25,6 +25,7 @@ internal static class SignInTests
             Check(stream is { Length: > 0 }, "embedded " + name);
         }
         PlayerFlow().GetAwaiter().GetResult();
+        VideoFlow().GetAwaiter().GetResult();
     }
 
     // Test only the managed orchestration here. The Node tests run the actual
@@ -35,6 +36,8 @@ internal static class SignInTests
         public bool Interactive { get; private set; }
         public readonly List<bool> Modes = [];
         public bool Authorized, Dialog, Playing, Visible;
+        public bool VideoLoaded, VideoPlaying;
+        public double VideoPosition, VideoLevel;
         public int Starts, SignIns;
         public string LastLibrary = "";
         public readonly List<string> Pages = [];
@@ -42,7 +45,7 @@ internal static class SignInTests
 
         public void Disconnect()
         {
-            Playing = IsOpen = false;
+            Playing = VideoPlaying = VideoLoaded = IsOpen = Visible = false;
             DocumentChanged?.Invoke();
         }
 
@@ -52,6 +55,7 @@ internal static class SignInTests
             Modes.Add(interactive);
             Interactive = interactive;
             Visible = Dialog = false;
+            Playing = VideoLoaded = VideoPlaying = false;
             IsOpen = true;
             DocumentChanged?.Invoke();
             return Task.CompletedTask;
@@ -81,6 +85,22 @@ internal static class SignInTests
             {
                 var args = JsonNode.Parse("[" + script.Split('(')[1][..^1] + "]")!.AsArray();
                 var phase = "idle";
+                if (args.Count == 6)
+                {
+                    Check((string?)args[1] == "" && (bool?)args[2] == false && (string?)args[3] == "",
+                        "video requests exclude song, previews and station");
+                    VideoLevel = (double)args[5]!;
+                    if ((string?)args[4] == "456")
+                    {
+                        if (!Authorized) phase = "guest";
+                        else if (!Pages.Last().EndsWith("/us/home")) phase = "storefront";
+                        else
+                        {
+                            phase = "started";
+                            VideoLoaded = VideoPlaying = Playing = true;
+                        }
+                    }
+                }
                 if (args.Count == 4 && (string?)args[3] == "ra.123")
                 {
                     phase = "started";
@@ -97,9 +117,27 @@ internal static class SignInTests
                     ["phase"] = phase,
                     ["serial"] = (int)args[0]!,
                     ["authorized"] = Authorized,
-                    ["catalogId"] = Playing ? "123" : "",
+                    ["catalogId"] = VideoLoaded ? "456" : Playing ? "123" : "",
+                    ["video"] = VideoLoaded ? new JsonObject
+                    {
+                        ["playing"] = VideoPlaying, ["protectedAudio"] = Authorized,
+                        ["title"] = "Film", ["duration"] = 273d, ["position"] = VideoPosition,
+                        ["videoWidth"] = 1280, ["videoHeight"] = 720
+                    } : null,
                     ["storefront"] = "us"
                 });
+            }
+            if (!isolated && VideoLoaded && script.StartsWith("globalThis.girlieKit?.videoControl("))
+            {
+                var args = JsonNode.Parse("[" + script.Split('(')[1][..^1].Replace('\'', '"') + "]")!.AsArray();
+                switch ((string?)args[0])
+                {
+                    case "pause": VideoPlaying = false; break;
+                    case "toggle": VideoPlaying = !VideoPlaying; break;
+                    case "seek": VideoPosition = (double)args[1]!; break;
+                    default: return Value(false);
+                }
+                return Value(true);
             }
             if (isolated && script.StartsWith("globalThis.girlie?.control('pause'"))
             {
@@ -190,5 +228,64 @@ internal static class SignInTests
         Check(!player.Playing && player.IsStation, "radio pause");
         await player.Stop();
         Check(!player.IsStation, "radio stop");
+    }
+
+    private static async Task VideoFlow()
+    {
+        var page = new Page();
+        await using var player = new ApplePlayer(page) { Market = "th", AllowPreviews = true, Volume = 0 };
+        var login = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.LoginRequired += () => login.TrySetResult();
+        var timeout = TimeSpan.FromSeconds(7);
+        async Task Until(Func<bool> ready)
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            while (!ready()) await Task.Delay(20, cts.Token);
+        }
+        await player.PlayTrack(CatalogLink.Video("456", "th", []));
+        await login.Task.WaitAsync(timeout);
+        Check(page.Visible && !page.VideoLoaded && !player.Preview, "no guest video previews");
+        await player.SignIn();
+        await Until(() => page.Dialog);
+        page.Authorized = true;
+        await Until(() => player.Playing);
+        Check(player.IsVideo && player.ProtectedAudio && player.Duration == 273 && page.VideoLevel == 0 &&
+            page.Visible && page.Modes.SequenceEqual([true, true]) && page.Pages.Last().EndsWith("/us/home"),
+            "video remains visible across sign-in and storefront switch");
+        Check(player.VideoWidth == 1280 && player.VideoHeight == 720 && (string?)player.Track["title"] == "Film" &&
+            (string?)player.Track["id"] == "456" && (string?)player.Track["url"] == "https://music.apple.com/th/music-video/456",
+            "video link metadata, dimensions and identity survive decoy audio");
+        await player.Pause();
+        Check(!page.VideoPlaying && page.Playing, "pause affects video only");
+        player.Volume = 0.25;
+        await player.Seek(88);
+        await Until(() => player.Position == 88 && page.VideoLevel == 0.25);
+        await player.Toggle();
+        await Until(() => player.Playing);
+        Check(page.VideoPlaying, "toggle resumes video");
+        page.Disconnect();
+        await Until(() => player.SessionError.Length != 0);
+        Check(player.IsVideo && !player.Playing && player.Duration == 0 && player.VideoWidth == 0,
+            "closing the video window preserves the selection only");
+        await player.Toggle();
+        await Until(() => player.Playing);
+        Check(page.Visible && page.VideoPlaying && player.IsVideo && player.Duration == 273 &&
+            (string?)player.Track["id"] == "456", "Play reopens the same video after closing the window");
+        await player.PlayTrack(CatalogLink.Track("123", []));
+        await Until(() => player.Playing);
+        Check(!player.IsVideo && !page.Visible && !page.Interactive && player.Duration == 211 &&
+            player.VideoWidth == 0 && player.VideoHeight == 0, "a song returns to the windowless player");
+        player.Market = "us";
+        await player.PlayTrack(CatalogLink.Video("456", "us", []));
+        await Until(() => player.Playing);
+        await player.Stop();
+        Check(!player.IsVideo && !page.Visible && !page.Interactive && !player.Playing &&
+            player.Track.Count == 0, "stopping to use a separate player closes the video window");
+        await player.PlayTrack(CatalogLink.Video("456", "us", []));
+        await Until(() => player.Playing);
+        int navigations = page.Modes.Count;
+        await player.Browse("https://music.apple.com/us/radio");
+        Check(page.Visible && page.Interactive && !player.IsVideo && page.Modes.Count == navigations + 1,
+            "explicit browsing reuses the video window without a background restart");
     }
 }

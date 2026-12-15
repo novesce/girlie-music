@@ -10,7 +10,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
 {
     private const string Library = "libmpv.so.2";
     private const int Int64Format = 4, DoubleFormat = 5;
-    private const int Shutdown = 1, StartFile = 6, EndFile = 7, FileLoaded = 8;
+    private const int Shutdown = 1, StartFile = 6, EndFile = 7, FileLoaded = 8, PlaybackRestart = 21;
     private const int Eof = 0, FileError = 4;
     private const string Failed = "Couldn’t play this local track. Check the audio file and output device.";
     private readonly object gate = new();
@@ -18,8 +18,9 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     private Thread? events;
     private volatile bool disposed;
     private long entry = -1;
-    private string? replay;
-    private bool paused, loaded;
+    private readonly MpvStream stream = new();
+    private Action? replay;
+    private bool paused, loaded, faulted;
     private double duration, volume = 0.7;
     private (int SampleRate, int Channels) format;
     public (int SampleRate, int Channels) Format { get { lock (gate) return format; } }
@@ -71,6 +72,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             Option("volume", (volume * 100).ToString(CultureInfo.InvariantCulture));
             if (silent) Option("ao", "null");
             if (mpv_initialize(handle) < 0) throw new InvalidOperationException();
+            stream.Register(handle);
             events = new Thread(Receive) { IsBackground = true, Name = "Girlie local audio" };
             events.Start();
         }
@@ -90,7 +92,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             var ev = Marshal.PtrToStructure<Event>(mpv_wait_event(handle, -1));
             if (ev.Kind == Shutdown) break;
             if (ev.Kind == StartFile) started = Marshal.ReadInt64(ev.Data);
-            if (ev.Kind == FileLoaded)
+            if (ev.Kind is FileLoaded or PlaybackRestart)
             {
                 lock (gate)
                 {
@@ -103,6 +105,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             }
             if (ev.Kind != EndFile) continue;
             var end = Marshal.PtrToStructure<FileEnd>(ev.Data);
+            bool failed;
             lock (gate)
             {
                 // stop and loadfile can return before the previous track's
@@ -110,13 +113,20 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
                 if (disposed || entry != end.Entry) continue;
                 entry = -1;
                 loaded = false;
+                failed = faulted = stream.Failed || end.Reason == FileError || end.Error < 0;
             }
-            if (end.Reason == Eof && end.Error >= 0) ended();
-            else if (end.Reason == FileError || end.Error < 0) error(Failed);
+            if (failed) error(Failed);
+            else if (end.Reason == Eof) ended();
         }
     }
 
-    public void Play(string fileUrl)
+    private void Fail(string reason)
+    {
+        faulted = true;
+        error(reason);
+    }
+
+    public void Play(string fileUrl, string? verifiedFormat = null)
     {
         lock (gate)
         {
@@ -127,38 +137,64 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
                 uri.Query != "" || uri.Fragment != "" || !Path.IsPathFullyQualified(uri.LocalPath) ||
                 !File.Exists(uri.LocalPath) || new FileInfo(uri.LocalPath).LinkTarget != null)
             {
-                error("Choose an existing local FLAC or WAV file.");
+                Fail("Choose an existing local audio file.");
                 return;
             }
             var format = Path.GetExtension(uri.LocalPath).ToLowerInvariant() switch
             {
                 ".flac" => "flac",
                 ".wav" => "wav",
+                ".alac" or ".m4a" when verifiedFormat == "mov" => "mov",
                 _ => null
             };
-            if (format == null) { error("Choose a FLAC or WAV file."); return; }
-            try { Initialize(); }
-            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+            if (format == null || verifiedFormat != null && format != verifiedFormat)
             {
-                error("Couldn’t start local playback. Install mpv with libmpv.so.2.");
+                Fail("Choose a FLAC, WAV or verified ALAC file.");
                 return;
             }
-            // Pass a literal argument array, never an input.conf command string.
-            if (mpv_set_property_string(handle, "pause", "no") < 0 ||
-                mpv_command(handle, ["loadfile", uri.LocalPath, "replace", "-1", $"demuxer-lavf-format={format}", null]) < 0 ||
-                mpv_get_property(handle, "playlist/0/id", Int64Format, out entry) < 0)
-            {
-                Stop();
-                error(Failed);
-                return;
-            }
-            replay = fileUrl;
+            Load(uri.LocalPath, format, () => Play(fileUrl, verifiedFormat));
         }
+    }
+
+    public void Play(ProgressiveAudio audio, string format)
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            Stop();
+            if (format is not ("flac" or "mov" or "wav")) { Fail(Failed); return; }
+            Load(stream.Select(audio), format, () => Play(audio, format));
+        }
+    }
+
+    private void Load(string path, string inputFormat, Action again)
+    {
+        try { Initialize(); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or InvalidOperationException)
+        {
+            Stop();
+            Fail("Couldn’t start local playback. Install mpv with libmpv.so.2.");
+            return;
+        }
+        // Pass a literal argument array, never an input.conf command string.
+        var options = $"demuxer-lavf-format={inputFormat}";
+        if (path.StartsWith("girlie://", StringComparison.Ordinal)) options += ",demuxer-seekable-cache=yes";
+        if (mpv_set_property_string(handle, "pause", "no") < 0 ||
+            mpv_command(handle, ["loadfile", path, "replace", "-1", options, null]) < 0 ||
+            mpv_get_property(handle, "playlist/0/id", Int64Format, out entry) < 0)
+        {
+            Stop();
+            Fail(Failed);
+            return;
+        }
+        replay = again;
     }
 
     private double Read(string key) =>
         mpv_get_property(handle, key, DoubleFormat, out double n) >= 0 && double.IsFinite(n) ? Math.Max(0, n) : 0;
 
+    public bool Loading { get { lock (gate) return entry >= 0 && !loaded; } }
+    public bool Faulted { get { lock (gate) return faulted; } }
     public bool Playing { get { lock (gate) return loaded && !paused; } }
     public double Duration { get { lock (gate) return duration; } }
     public double Position { get { lock (gate) return loaded ? Read("time-pos") : entry == -1 ? duration : 0; } }
@@ -189,7 +225,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     {
         lock (gate)
         {
-            if (entry < 0 && replay != null) Play(replay);
+            if (entry < 0 && replay != null) replay();
             else SetPaused(!paused);
         }
     }
@@ -208,9 +244,10 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     {
         lock (gate)
         {
+            stream.Stop();
             replay = null;
             entry = -1;
-            loaded = paused = false;
+            faulted = loaded = paused = false;
             duration = 0;
             format = default;
             if (!disposed && handle != 0) mpv_command(handle, ["stop", null]);
@@ -229,5 +266,6 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
         }
         if (events != Thread.CurrentThread) events?.Join();
         mpv_terminate_destroy(handle);
+        GC.KeepAlive(stream);
     }
 }

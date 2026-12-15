@@ -30,7 +30,7 @@ internal sealed class Downloads
         client = http ?? Shared;
     }
 
-    private static string LocalPath(string url)
+    internal static string LocalPath(string url)
     {
         if (!url.StartsWith("file:///", StringComparison.OrdinalIgnoreCase) ||
             !Uri.TryCreate(url, UriKind.Absolute, out var uri) || !uri.IsFile || uri.Host.Length != 0 ||
@@ -148,7 +148,9 @@ internal sealed class Downloads
     {
         if (link.Scheme != Uri.UriSchemeHttps || link.UserInfo.Length != 0 || link.Host.Length == 0)
             throw new InvalidDataException("Paste a direct HTTPS link to an audio file.");
-        if (link.IdnHost.TrimEnd('.').Equals("music.apple.com", StringComparison.OrdinalIgnoreCase))
+        var host = link.IdnHost.TrimEnd('.');
+        if (host.Equals("music.apple.com", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".music.apple.com", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Apple Music links are for streaming. Use a direct audio download link.");
     }
 
@@ -163,57 +165,70 @@ internal sealed class Downloads
         };
     }
 
-    private async Task<string> Fetch(Uri link, string destination, Action<string, double> progress,
-                                    CancellationToken token)
+    internal static async Task<(HttpResponseMessage Response, Uri Destination)> OpenAudio(Uri link, CancellationToken token, HttpClient? http = null)
     {
         const string sizeError = "Choose a file no larger than 1 GiB.";
         for (int hops = 0; hops <= 5; hops++)
         {
             CheckLink(link);
-            using var response = await client.GetAsync(link, HttpCompletionOption.ResponseHeadersRead, token);
-            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 &&
-                response.Headers.Location is { } next)
+            var response = await (http ?? Shared).GetAsync(link, HttpCompletionOption.ResponseHeadersRead, token);
+            try
             {
-                link = new Uri(link, next);
-                continue;
-            }
-            if (response.StatusCode != System.Net.HttpStatusCode.OK)
-                throw new InvalidDataException($"Download failed (HTTP {(int)response.StatusCode}). Check the link.");
-            var headers = response.Content.Headers;
-            if (headers.ContentLength is > MaxInput) throw new InvalidDataException(sizeError);
-            if (headers.ContentType?.MediaType is "text/html" or "application/json" or "application/xhtml+xml")
-                throw new InvalidDataException("The link returned a web page. Use a direct link to an audio file.");
-
-            await using var input = await response.Content.ReadAsStreamAsync(token);
-            await using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
-                                                  FileShare.None, 81920, FileOptions.Asynchronous);
-            byte[] buffer = new byte[81920];
-            var clock = Stopwatch.StartNew();
-            long received = 0;
-            int count;
-            progress("Downloading", headers.ContentLength > 0 ? 0 : -1);
-            while ((count = await input.ReadAsync(buffer, token)) > 0)
-            {
-                received += count;
-                if (received > MaxInput) throw new InvalidDataException(sizeError);
-                await file.WriteAsync(buffer.AsMemory(0, count), token);
-                if (clock.ElapsedMilliseconds >= 150 && headers.ContentLength is > 0 and long total)
+                if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308 &&
+                    response.Headers.Location is { } next)
                 {
-                    progress("Downloading", Math.Min(1, (double)received / total));
-                    clock.Restart();
+                    link = new Uri(link, next);
+                    response.Dispose();
+                    continue;
                 }
+                if (response.StatusCode != System.Net.HttpStatusCode.OK)
+                    throw new InvalidDataException($"Download failed (HTTP {(int)response.StatusCode}). Check the link.");
+                var headers = response.Content.Headers;
+                if (headers.ContentLength is > MaxInput) throw new InvalidDataException(sizeError);
+                if (headers.ContentType?.MediaType is "text/html" or "application/json" or "application/xhtml+xml")
+                    throw new InvalidDataException("The link returned a web page. Use a direct link to an audio file.");
+
+                return (response, link);
             }
-            if (received == 0 || (headers.ContentLength is long expected && expected != received))
-                throw new InvalidDataException("The download was incomplete. Try again.");
-            var disposition = headers.ContentDisposition;
-            return SuggestedName(disposition?.FileNameStar ?? disposition?.FileName?.Trim('"')
-                                 ?? Uri.UnescapeDataString(link.AbsolutePath));
+            catch { response.Dispose(); throw; }
         }
         throw new InvalidDataException("Too many redirects. Try a direct audio link.");
     }
 
+    private async Task<string> Fetch(Uri link, string destination, Action<string, double> progress,
+                                    CancellationToken token)
+    {
+        var (result, url) = await OpenAudio(link, token, client);
+        using var response = result;
+        var headers = response.Content.Headers;
+        await using var input = await response.Content.ReadAsStreamAsync(token);
+        await using var file = new FileStream(destination, FileMode.CreateNew, FileAccess.Write,
+                                              FileShare.None, 81920, FileOptions.Asynchronous);
+        byte[] buffer = new byte[81920];
+        var clock = Stopwatch.StartNew();
+        long received = 0;
+        int count;
+        progress("Downloading", headers.ContentLength > 0 ? 0 : -1);
+        while ((count = await input.ReadAsync(buffer, token)) > 0)
+        {
+            received += count;
+            if (received > MaxInput) throw new InvalidDataException("Choose a file no larger than 1 GiB.");
+            await file.WriteAsync(buffer.AsMemory(0, count), token);
+            if (clock.ElapsedMilliseconds >= 150 && headers.ContentLength is > 0 and long total)
+            {
+                progress("Downloading", Math.Min(1, (double)received / total));
+                clock.Restart();
+            }
+        }
+        if (received == 0 || (headers.ContentLength is long expected && expected != received))
+            throw new InvalidDataException("The download was incomplete. Try again.");
+        var disposition = headers.ContentDisposition;
+        return SuggestedName(disposition?.FileNameStar ?? disposition?.FileName?.Trim('"')
+                             ?? Uri.UnescapeDataString(url.AbsolutePath));
+    }
+
     internal async Task<string> Save(string source, Action<string, double> progress, CancellationToken token,
-                                     string? trackId = null, string? trackName = null)
+                                     string? trackId = null, string? trackName = null, bool buffered = false)
     {
         token.ThrowIfCancellationRequested();
         if (!string.IsNullOrEmpty(trackId) && !ValidId(trackId))
@@ -233,7 +248,7 @@ internal sealed class Downloads
                 var file = new FileInfo(input);
                 if (!file.Exists || file.Length is <= 0 or > MaxInput)
                     throw new InvalidDataException("Choose a nonempty audio file no larger than 1 GiB.");
-                fallback = Path.GetFileNameWithoutExtension(input);
+                fallback = buffered ? "Audio stream" : Path.GetFileNameWithoutExtension(input);
             }
             else
             {

@@ -88,8 +88,8 @@ internal sealed partial class MainWindow
         pivots = new Border();
         UpdatePivots();
         search = Input("Search music");
-        AutomationProperties.SetName(search, "Search songs and artists or paste a song link");
-        search.Text = page == "Search" ? query : "";
+        AutomationProperties.SetName(search, "Search music or paste an Apple Music link");
+        search.Text = page is "Search" or "Videos" ? query : "";
         search.MaxLength = 4096;
         search.BorderThickness = new(0);
         search.Background = Brushes.Transparent;
@@ -102,7 +102,7 @@ internal sealed partial class MainWindow
         field.SizeChanged += (_, e) =>
         {
             key.IsVisible = e.NewSize.Width > 205;
-            search.Watermark = e.NewSize.Width < 140 ? "Search" : "Search music";
+            search.Watermark = e.NewSize.Width < 140 ? "Search" : page == "Videos" ? "Search videos" : "Search music";
         };
         field.ColumnSpacing = 9;
         var bar = Card(field, "#0fffffff", 0);
@@ -192,7 +192,7 @@ internal sealed partial class MainWindow
         var listHeader = Line("*,Auto", playlists, Btn("", () => EditPlaylist(false), "plus", hint: "New playlist"));
         listHeader.Margin = new(0, 20, 0, 4);
         var links = Col(1, history,
-            Nav("Apple Favorites", "star"),
+            Nav("Videos", "video"), Nav("Apple Favorites", "star"),
             Link("Girlie favorites", "heart", () => Navigate("Favorites"), page == "Favorites"),
             Nav("History", "history"), Nav("Downloads", "download"),
             Nav("Queue", "queue", (db["queue"] as System.Text.Json.Nodes.JsonArray)?.Count ?? 0), listHeader);

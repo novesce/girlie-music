@@ -61,8 +61,11 @@ internal sealed class Catalog
             throw new ArgumentException("Choose a storefront and enter a shorter search.");
 
         bool search = query.Length > 0;
+        bool videos = args["videos"] is JsonValue option && option.TryGetValue<bool>(out var enabled) && enabled;
+        if (videos && !search) throw new ArgumentException("Enter an artist or title to find music videos.");
+        string entity = videos ? "musicVideo" : "song";
         var url = new Uri(search
-            ? $"https://itunes.apple.com/search?media=music&entity=song&country={market}&limit=50&term={Uri.EscapeDataString(query)}"
+            ? $"https://itunes.apple.com/search?media=music&entity={entity}&country={market}&limit=50&term={Uri.EscapeDataString(query)}"
             : $"https://rss.marketingtools.apple.com/api/v2/{market}/music/most-played/50/songs.json");
         string file = Path.Combine(cacheDir, $"top-{market}.json");
         JsonArray? cached = null;
@@ -91,7 +94,7 @@ internal sealed class Catalog
                 throw new HttpRequestException($"Apple catalog returned HTTP {(int)response.StatusCode}. Please retry later.",
                     null, response.StatusCode);
             byte[] body = await response.Content.ReadAsByteArrayAsync(token);
-            var tracks = Parse(body, search);
+            var tracks = Parse(body, search, videos);
             token.ThrowIfCancellationRequested();
             if (!search) await SaveCache(file, body, token);
             return new JsonObject { ["tracks"] = tracks }.ToJsonString();
@@ -183,7 +186,7 @@ internal sealed class Catalog
         return image ? uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase) : uri.Host == "music.apple.com";
     }
 
-    private static JsonArray Parse(byte[] body, bool search)
+    private static JsonArray Parse(byte[] body, bool search, bool videos = false)
     {
         if (body.Length > MaxBytes) throw new InvalidDataException(BadResponse);
         try
@@ -201,7 +204,14 @@ internal sealed class Catalog
                 string id = search ? Number(song, "trackId").ToString(CultureInfo.InvariantCulture) : Field(song, "id");
                 if (string.IsNullOrWhiteSpace(title) || !Allowed(url, false) ||
                     id.Length is 0 or > 24 || id[0] == '0' || !id.All(char.IsAsciiDigit)) continue;
-                tracks.Add(new JsonObject
+                if (videos)
+                {
+                    if (Field(song, "kind") != "music-video" || CatalogLink.Parse(url, out var videoId) != CatalogTarget.Video ||
+                        videoId != id) continue;
+                    url = new Uri(url).GetLeftPart(UriPartial.Path);
+                }
+                else if (Field(song, "kind") == "music-video") continue;
+                var track = new JsonObject
                 {
                     ["id"] = id,
                     ["title"] = title,
@@ -212,7 +222,9 @@ internal sealed class Catalog
                     ["duration"] = Math.Max(0, Number(song, "trackTimeMillis") / 1000),
                     ["explicit"] = Field(song, "trackExplicitness") == "explicit" ||
                                    Field(song, "contentAdvisoryRating") == "Explicit"
-                });
+                };
+                if (videos) track["kind"] = "music-video";
+                tracks.Add(track);
             }
             if (!search && tracks.Count == 0) throw new InvalidDataException(BadResponse);
             return tracks;

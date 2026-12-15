@@ -68,9 +68,12 @@ internal sealed partial class MainWindow
     }
     private void PlayStation(JsonObject station)
     {
-        if (TextOf(apple.Track, "stationId") == TextOf(station, "id") && !isLocal) { Toggle(); return; }
-        ReleaseLocal(); hasSession = false; recorded = "";
-        Send("reset");
-        Run(apple.PlayStation(station));
+        if (TextOf(apple.Track, "stationId") == TextOf(station, "id") && isStation) { Toggle(); return; }
+        SwitchOutput(async _ =>
+        {
+            ReleaseLocal(); hasSession = false; recorded = "";
+            Send("reset");
+            await apple.PlayStation(station);
+        });
     }
 }

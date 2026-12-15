@@ -6,7 +6,7 @@ internal sealed partial class MainWindow
     private sealed record Visit(string Name, AppleView? View = null, int LocalList = 0, string SearchFor = "");
     private readonly List<Visit> past = [], future = [];
     private Visit CurrentVisit => new(page, IsCloudPage ? appleView : null, page == "Playlist" ? playlistId : 0,
-        page == "Search" ? query : "");
+        page is "Search" or "Videos" ? query : "");
 
     private void Travel(bool backwards)
     {
@@ -26,7 +26,7 @@ internal sealed partial class MainWindow
         page = name;
         playlistId = localList;
         appleView = view ?? new();
-        if (page == "Search") query = searchFor;
+        if (page is "Search" or "Videos") query = searchFor;
         if (previous != CurrentVisit)
         {
             sortMode = 0;
@@ -38,21 +38,23 @@ internal sealed partial class MainWindow
                 future.Clear();
             }
         }
-        if (page is "Top 50" or "Discover" && !gettingCharts && charts.Count == 0) FetchCharts();
+        if ((page is "Top 50" or "Discover" || page == "Videos" && query == "") && !gettingCharts && charts.Count == 0) FetchCharts();
         if (page == "Downloads") RefreshDownloads();
-        if (page == "Search")
+        if (page is "Search" or "Videos")
         {
             search.Text = query;
-            searchError = ""; results = []; searching = true;
-            Send("search", new { market = Market, query });
+            searchError = ""; results = []; searching = query.Length > 0;
+            if (searching) Send("search", new { market = Market, query, videos = page == "Videos" });
         }
-        else if (previous.Name == "Search") search.Clear();
+        else if (previous.Name is "Search" or "Videos") search.Clear();
+        search.Watermark = page == "Videos" ? "Search videos" : "Search music";
         if (IsCloudPage || page == "Radio")
         {
             if (!apple.Authorized) Run(apple.EnsurePlayer());
             else if (page == "Radio") { if (!stations.Loaded) FetchStations(); }
             else if (!Collection.Loaded || (!replay && FavoritesOnly)) FetchLibrary(repaint: false);
         }
-        Sidebar(); UpdatePivots(); RefreshPage(); Focus();
+        Sidebar(); UpdatePivots(); RefreshPage();
+        if (search.IsKeyboardFocusWithin) FocusManager?.ClearFocus();
     }
 }

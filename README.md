@@ -2,13 +2,15 @@
 
 Girlie Music is an independent Apple Music desktop client for Linux. Search
 the catalog, browse Apple Music favorites by song, album, artist or playlist,
-tune in to live radio, build playlists and play saved FLAC files offline.
+watch music videos, tune in to live radio and build playlists. Stream
+your own lossless audio and save FLAC files for offline listening.
 
 The desktop interface, library, queue, downloads and MPRIS controls are
-written in C# with .NET 10 and Avalonia. For streaming, Girlie runs Apple’s
-web player in a sandboxed Chrome process without a browser window. Small
-JavaScript adapters connect the desktop controls to the player. Offline playback uses libmpv and
-works without Chrome or an Apple Account.
+written in C# with .NET 10 and Avalonia. Apple Music playback uses a
+sandboxed Chrome process with small JavaScript adapters. Ordinary audio
+plays without a browser window. Direct audio links and offline files use
+libmpv and work without Chrome or an Apple Account. Girlie runs without
+Kapple Music or its engine.
 
 ## Install on Arch Linux or CachyOS
 
@@ -69,6 +71,15 @@ No global font settings are changed.
    The public directory appears while the regional lineup loads. Live
    stations have play and pause controls. Seeking and skipping are
    unavailable during live radio.
+5. Open **Videos** with **Ctrl+9** or start with `girlie-music --videos`.
+   Choose an artist from the chart or search by title or artist. Switch
+   between **Songs** and **Videos** to reuse a search. Apple Music video
+   links also work in the main search box. Select a video or **Play all**.
+   The video opens in a visible Apple player window. Control playback,
+   volume and seeking from Girlie. Click the cover to show the window
+   again or press **Ctrl+I** to check resolution. Choosing a song or
+   station returns to windowless playback. Video availability depends on
+   your subscription and storefront.
 
 Apple Favorites reads Apple's Favorite Songs playlist. If that playlist
 is unavailable, Girlie checks favorite flags on songs in your library and
@@ -119,6 +130,35 @@ GIRLIE_CHROME=/absolute/path/to/chrome ~/.local/bin/girlie-music --sign-in
 Chrome, Apple credentials, protected audio and content decryption modules
 are not bundled. Changes to Apple’s web player can affect compatibility.
 
+## Stream lossless audio
+
+For an unprotected **FLAC, ALAC in M4A, or PCM WAV** file, open **Downloads**
+(**Ctrl+7**), paste a direct HTTPS link and choose **Stream**. The download
+arrow beside the playing track saves it as FLAC using the same transfer.
+You can switch songs while a save finishes. Cancelling a save leaves
+playback running.
+
+To match copies to Apple Music songs, configure [Sources](#set-up-the-download-button-beside-a-song).
+Choose **Try lossless copy** from a matching song’s menu, or turn on
+**Preferences → Lossless & offline → Prefer lossless copies**. It starts
+off. When enabled, selecting a song tries the saved copy first, then a
+configured source if no saved copy exists. If the source is unavailable
+or fails the format check, Girlie uses the regular Apple player. Use
+**Play from Apple Music** in the song menu to skip a match.
+
+Girlie checks the audio codec with ffprobe and displays the source format,
+bit depth and sample rate when known. **Ctrl+I** also shows buffer status.
+These describe the file. They cannot establish how it was mastered or what
+reaches a Bluetooth device. The Apple subscription player determines its
+own stream quality. Girlie cannot request subscription ALAC, export
+protected audio or obtain Apple offline licenses.
+
+The C# player buffers up to 1 GiB in a private temporary file. Some M4A
+files need the entire file before playback can begin. If the server omits
+the file size, seeking can be limited to buffered audio until replay.
+The temporary file is released when playback and any save have both
+released the track. Only explicit saves are added to Downloads.
+
 ## Save and play FLAC files
 
 Open **Downloads** with **Ctrl+7** or start directly in offline mode with
@@ -138,6 +178,10 @@ Open **Downloads → Sources**. Choose a music folder, a JSON file of audio
 links, or both. Click **Save and refresh**, then click the download arrow
 beside a catalog song. A matching copy starts saving immediately. The
 check mark opens the saved copy’s playback and folder controls.
+Choose one of four filename patterns under **Preferences → Lossless &
+offline**. The default is `{artist} - {title}`. Changes apply to future
+song saves. Missing fields fall back to artist and title or just title.
+
 Arrows in your accent color indicate matches. A gray arrow means Girlie found no copy.
 Clicking it explains where to set up sources without prompting for a URL.
 
@@ -206,6 +250,7 @@ names and mappings without downloading audio.
 | Apple Favorites | Ctrl+8 |
 | Girlie favorites | Ctrl+3 |
 | Live radio | Ctrl+6 |
+| Music videos | Ctrl+9 |
 | Go back or forward | Ctrl+Alt+Left / Ctrl+Alt+Right |
 | Toggle the sidebar | Ctrl+B |
 | Audio details | Ctrl+I |
@@ -288,4 +333,9 @@ Girlie Music is an independent project licensed under [GPLv3](LICENSE).
 The [Google Sans font](assets/fonts/GoogleSans.ttf) is distributed separately
 under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The library
 browser draws on [Kapple Music’s MusicKit approach](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6697-L6724).
-Girlie is unaffiliated with Apple, Google or Discord.
+Girlie also includes C# ports of the progressive reader and writer from
+[Kapple’s streaming cache](https://github.com/Kapy2003/Kapple_Music/blob/960e32754902793c96960c574e6f425f97d2aad4/engine/core/diskcache/diskcache.go)
+and the filename rules from
+[Kapple’s export templates](https://github.com/Kapy2003/Kapple_Music/blob/960e32754902793c96960c574e6f425f97d2aad4/engine/core/export/template.go).
+See the [upstream MIT license and copyright notices](third_party/Kapple-Music/LICENSE).
+Girlie is unaffiliated with Apple, Google, Discord or Kapple Music.

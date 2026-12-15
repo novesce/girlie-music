@@ -18,7 +18,10 @@ function fixture(origin = 'https://music.apple.com') {
         } },
         async setQueue(queue) {
             assert.equal(Object.keys(queue).length, 1);
-            calls.push(queue.station ? 'station ' + queue.station : 'queue ' + queue.song);
+            if (queue.musicVideos) {
+                assert.ok(Array.isArray(queue.musicVideos) && queue.musicVideos.length === 1);
+                calls.push('video ' + queue.musicVideos[0]);
+            } else calls.push(queue.station ? 'station ' + queue.station : 'queue ' + queue.song);
         },
         async play() { calls.push('play'); this.isPlaying = true; },
         async pause() { calls.push('pause'); this.isPlaying = false; }
@@ -54,6 +57,77 @@ test('guest playback needs explicit preview permission', async () => {
     api.read(1, '12', true);
     await setImmediate();
     assert.deepEqual(calls, ['queue 12', 'play']);
+});
+
+test('music videos require sign-in, a single catalog ID and the subscription storefront', async () => {
+    const { api, kit, calls } = fixture();
+    let serial = 0;
+    for (const id of ['0', '012', '-1', ['123'], '1234\n', 'ra.123', '123456789012345678901'])
+        assert.equal(api.read(++serial, '', true, '', id).phase, 'failed');
+    assert.equal(api.read(++serial, '123', false, '', '456').phase, 'failed');
+    assert.equal(api.read(++serial, '', false, 'ra.123', '456').phase, 'failed');
+    assert.equal(api.read(++serial, '', true, '', '456').phase, 'guest');
+    kit.isAuthorized = true;
+    kit.storefrontId = 'th';
+    api.read(++serial, '', false, '', '456');
+    await setImmediate();
+    assert.equal(api.read(serial, '', false).phase, 'storefront');
+    assert.deepEqual(calls, []);
+});
+
+test('read and control only the selected MusicKit video, including a detached end event', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    const video = Object.assign(new EventTarget(), {
+        paused: false, readyState: 4, videoWidth: 1280, videoHeight: 720,
+        currentTime: 4, duration: 273, mediaKeys: { private: true },
+        pause() { this.paused = true; }, async play() { this.paused = false; }
+    });
+    kit.videoContainerElement = { querySelector: selector => selector === 'video' ? video : null };
+    kit.nowPlayingItem = { id: '456', type: 'song', attributes: {
+        name: 'Film', artistName: 'Artist', artwork: { url: 'https://is1.mzstatic.com/{w}x{h}.jpg?ignore=true' }
+    } };
+    api.read(1, '', true, '', '456', 0);
+    await setImmediate();
+    assert.equal(kit.volume, 0);
+    assert.equal(api.read(1, '', false).video, undefined);
+    assert.equal(api.videoControl('pause'), false);
+    kit.nowPlayingItem.type = 'musicVideo';
+    kit.nowPlayingItem.id = '123';
+    assert.equal(api.read(1, '', false).video, undefined);
+    assert.equal(api.videoControl('pause'), false);
+    kit.nowPlayingItem.id = '456';
+    const result = api.read(1, '', false, '', '456', .25).video;
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+        title: 'Film', artist: 'Artist', album: '', videoWidth: 1280, videoHeight: 720, duration: 273,
+        playing: true, position: 4, protectedAudio: true, preview: false, ended: false, blocked: false,
+        artwork: 'https://is1.mzstatic.com/320x180.jpg'
+    });
+    assert.equal(video.volume, .25);
+    assert.equal(api.videoControl('pause'), true);
+    assert.equal(api.read(2, '', false).video.playing, false);
+    assert.equal(api.videoControl('toggle'), true);
+    assert.equal(api.videoControl('seek', 500), true);
+    assert.equal(api.read(2, '', false).video.position, 273);
+    assert.equal(api.videoControl('seek', Infinity), false);
+    assert.equal(api.videoControl('volume', -1), true);
+    assert.equal(video.volume, 0);
+    video.paused = true;
+    video.play = async () => { throw new Error('blocked'); };
+    assert.equal(api.videoControl('toggle'), true);
+    await setImmediate();
+    assert.equal(api.read(2, '', false).video.blocked, true);
+    assert.equal(api.read(2, '', false).video.blocked, false);
+    video.dispatchEvent(new Event('ended'));
+    kit.nowPlayingItem = null;
+    assert.equal(api.read(2, '', false).video.ended, true);
+    assert.equal(api.read(2, '', false).video, undefined);
+    assert.deepEqual(calls, ['video 456', 'play']);
+    api.read(3, '123', false);
+    await setImmediate();
+    video.dispatchEvent(new Event('ended'));
+    assert.equal(api.read(3, '', false).video, undefined);
+    assert.deepEqual(calls, ['video 456', 'play', 'pause', 'queue 123', 'play']);
 });
 
 test('live radio waits for sign-in even with previews enabled and resumes on the correct storefront', async () => {

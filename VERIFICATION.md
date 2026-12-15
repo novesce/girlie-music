@@ -28,6 +28,14 @@ Apple player adapters with simulated page and MusicKit responses.
   links, tracks without catalog matches, favorite filters, pagination,
   stale requests and sign-out. Radio tests exercise station selection,
   cancellation, switching back to songs and ignoring track boundaries.
+- **Videos** checks catalog types, shared links, switching storefronts,
+  sign-in, selecting the video rather than animated cover art, controls,
+  one end event per video and returning to windowless audio.
+- **Progressive playback** checks delayed and incomplete HTTP bodies,
+  forward seeks, cancellation, cleanup, codec identification, reuse of
+  an in-progress transfer for an offline save and all four filename
+  patterns. The optional media tests hold back part of a FLAC or ALAC
+  file until libmpv has started playing through a silent output.
 - **Desktop playback** checks MPRIS transport commands, track IDs, seek
   bounds, shuffle, repeat, volume, radio capabilities and metadata. Synthetic WAV and FLAC tracks exercise
   source sample rate and channels, pause, seek, replay, replacement,
@@ -56,6 +64,12 @@ The Preferences and mini player views were also opened.
 The installed desktop process registered its MPRIS service and loaded
 Avalonia. Its process mappings contained no Qt libraries.
 
+A desktop test streamed a generated 24-bit, 96 kHz FLAC over an isolated
+HTTPS server. The server withheld the end of the file while the test
+clicked the download arrow beside the playing track. One GET produced
+both playback and a byte-identical offline file. This used no Kapple
+process and no subscription audio.
+
 ## Library, typography and radio
 
 With an authorized session, the release player fetched the Favorite Songs
@@ -78,6 +92,13 @@ and Next registered only the Girlie window with the window manager.
 PipeWire reported active, unmuted stereo output for both selections.
 Playback was paused after the check. An independent test with a fresh
 profile and `--sign-in` opened the Apple form in a visible window.
+
+### Music video check
+
+An isolated, muted player using an authorized Apple session reported
+a protected 273-second music video with a nonzero frame size. Playback
+advanced, seeking to 100 seconds worked and pause stopped the video.
+This was a check of one video and subscription.
 
 ### Earlier check of subscription duration
 

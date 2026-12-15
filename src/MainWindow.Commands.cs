@@ -44,6 +44,7 @@ internal sealed partial class MainWindow
             e.Handled = true;
             search.Clear();
             if (page == "Search") Navigate("Discover");
+            else if (page == "Videos") Navigate("Videos");
             else Focus();
             return;
         }
@@ -78,7 +79,7 @@ internal sealed partial class MainWindow
             case "down": SetVolume(volume - 0.05); break;
             case "mute": SetVolume(volume > 0 ? 0 : lastVolume); break;
             case "heart":
-                if (!isLocal && TextOf(current, "id").Length > 0) Send("star", new { track = current });
+                if (!isVideo && TextOf(current, "id").Length > 0) Send("star", new { track = current });
                 else Toast("Choose a catalog song first.");
                 break;
             case "queue": Navigate("Queue"); break;
@@ -110,6 +111,7 @@ internal sealed partial class MainWindow
             case "history": Navigate("History"); break;
             case "chart": Navigate("Top 50"); break;
             case "radio": Navigate("Radio"); break;
+            case "videos": Navigate("Videos"); break;
         }
     }
 
@@ -132,7 +134,7 @@ internal sealed partial class MainWindow
             charts.Clear();
             results.Clear();
             FetchCharts();
-            if (page == "Search") Search(query);
+            if (page is "Search" or "Videos") Search(query);
             else Navigate("Discover");
             Toolbar();
         }, Market);
