@@ -134,9 +134,46 @@ internal static class AppleCredentials
     private static string Encode(ReadOnlySpan<byte> bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
+    private static bool Id(string s) => s.Length == 10 && s.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c));
+
+    // Only suggest an ID from an unambiguous filename. Never guess the team
+    // or infer the key's capabilities from the name.
+    internal static string SuggestedKeyId(string filename)
+    {
+        if (string.IsNullOrEmpty(filename) || !filename.EndsWith(".p8", StringComparison.OrdinalIgnoreCase)) return "";
+        int start = filename.StartsWith("AuthKey_", StringComparison.Ordinal) ? 8 :
+            filename.StartsWith("MusicKit_", StringComparison.Ordinal) ? 9 : -1;
+        if (start < 0 || filename.Length != start + 10 + 3) return "";
+        var candidate = filename[start..^3];
+        return Id(candidate) ? candidate : "";
+    }
+
+    // Display hint only. This unverified claim must never authorize a
+    // request or substitute for server-side validation.
+    internal static DateTimeOffset? Expiry(string developer)
+    {
+        if (developer is not { Length: > 0 and <= MaxLength }) return null;
+        var parts = developer.Split('.', 4);
+        if (parts.Length != 3 || parts.Any(p => p.Length == 0 || p.Length % 4 == 1 ||
+            p.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))) return null;
+        try
+        {
+            string payload = parts[1].Replace('-', '+').Replace('_', '/');
+            var bytes = Convert.FromBase64String(payload.PadRight((payload.Length + 3) / 4 * 4, '='));
+            if (Encode(bytes) != parts[1]) return null;
+            using var json = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 16, AllowDuplicateProperties = false });
+            if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("exp", out var exp) ||
+                exp.ValueKind != JsonValueKind.Number || !exp.TryGetInt64(out long seconds) ||
+                seconds <= 0 || seconds > DateTimeOffset.MaxValue.ToUnixTimeSeconds()) return null;
+            return DateTimeOffset.FromUnixTimeSeconds(seconds);
+        }
+        // Invalid surrogate escapes in property names can also throw while
+        // the JSON reader checks for duplicate claims.
+        catch (Exception e) when (e is JsonException or FormatException or InvalidOperationException) { return null; }
+    }
+
     internal static string Sign(string team, string keyId, ReadOnlySpan<char> pem, DateTimeOffset now)
     {
-        static bool Id(string s) => s.Length == 10 && s.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c));
         if (!Id(team) || !Id(keyId)) throw new ArgumentException("Check the Team ID and Key ID.");
         using var key = ECDsa.Create();
         key.ImportFromPem(pem);

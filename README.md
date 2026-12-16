@@ -100,26 +100,51 @@ No global font settings are changed.
 
 ## Connect the Apple Music API
 
-Open **Preferences → Set up API**, press **Ctrl+Shift+K**, or start
-`girlie-music --api-setup`. This connects the native library browser.
-The protected player has a separate [sign-in](#play-apple-music).
+Open **Preferences → Set up API**, use **Ctrl+Shift+K**, or launch
+`girlie-music --api-setup`. The four steps include shortcuts to Apple's
+developer portal. You can move between steps without losing the form.
 
-1. Paste a [developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
-   or select **Use a .p8 key**. For local signing, enter your Team ID and
-   Key ID and select your MusicKit-enabled Media Services key. Girlie signs
-   a 30-day developer token locally. The original private key stays in place.
-2. For library access, favorites and playlist changes, supply a
-   [Music User Token](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
-   authorized for your MusicKit app. Girlie cannot issue this token from
-   the playback login. Keep account passwords and verification codes in
-   Apple's own sign-in form.
-3. Choose **Use once** for the current session or **Check and save** to
-   use your desktop keyring. Girlie tries to load saved credentials from
-   an unlocked keyring on startup. Use **Load saved** to unlock manually.
-   **Forget** removes the saved connection. Renew expired tokens here.
-4. A developer token alone enables catalog collections and regional radio.
-   Public search, charts, the starter radio lineup and local files remain
-   available without tokens. An API connection does not authorize playback.
+**Just want to listen?** Choose **Player sign-in**. Public search,
+charts, the starter radio stations and local files work without a
+developer account. An Apple Music subscription covers full songs.
+Developer access is separate.
+
+1. **Account**. To create your own developer token, use an Account Holder
+   or Admin account in the [Apple Developer Program](https://developer.apple.com/programs/enroll/).
+   Sign in to [Apple Developer](https://developer.apple.com/account/).
+   Find the [Team ID](https://developer.apple.com/help/glossary/team-id/)
+   in **Membership details** and enter it in Girlie.
+2. **Media ID**. Open [Identifiers](https://developer.apple.com/account/resources/identifiers/list).
+   Use **+ → Media IDs** to register a unique reverse-domain identifier
+   and enable MusicKit. Give it a recognizable name such as Girlie Music.
+   Apple displays the description during authorization. You can reuse
+   a [MusicKit-enabled Media ID](https://developer.apple.com/help/account/capabilities/create-a-media-identifier-and-private-key/).
+3. **Private key**. Under [Keys](https://developer.apple.com/account/resources/authkeys/list),
+   choose **+ → Media Services**, configure the Media ID and register.
+   [Download your key](https://developer.apple.com/help/account/keys/create-a-private-key/)
+   and keep it safe. Apple only offers the download once. Choose the
+   `.p8` file in Girlie and confirm its Key ID against the Apple key
+   details. Girlie signs a [30-day developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
+   on this PC. The key file stays in place.
+4. **Connect**. Paste an existing developer token here if you skipped the
+   first three steps. A developer token alone enables catalog collections
+   and regional radio. For your library, favorites and playlists, click
+   **Authorize with Apple** and approve the request in your browser.
+   Enter passwords or verification codes only in Apple’s sign-in form.
+   You can also paste a [Music User Token](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
+   authorized for this MusicKit app and device.
+
+**Use once** connects for this session. **Check and save** stores your
+connection in the desktop keyring. Girlie checks Apple’s response before
+saving. It tries an unlocked keyring on startup. Choose **Load saved**
+to unlock manually, or **Forget** to disconnect and remove saved tokens.
+Regenerate expired developer tokens in the private key step.
+
+Library authorization uses [MusicKit on the Web](https://js-cdn.music.apple.com/musickit/v3/docs/iframe.html?id=user-authorization--page)
+in a temporary local page. Allow the Apple pop-up and keep Girlie open.
+The page uses a random loopback port, so a token restricted to a different
+web origin may fail. If Apple blocks the request, use a token authorized
+for this device or continue with the catalog. Player sign-in remains separate.
 
 **Add to Apple library** in a song menu or **+** on a catalog album or
 video requests a library addition. Apple may take time to confirm it.

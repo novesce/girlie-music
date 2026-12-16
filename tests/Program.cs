@@ -6,6 +6,7 @@ PlayerOutputTests.Run();
 ThemeTests.Run();
 AppleCollectionTests.Run();
 AppleCredentialsTests.Run();
+AppleConsentTests.Run().GetAwaiter().GetResult();
 AppleApiTests.Run().GetAwaiter().GetResult();
 RoomTests.Run().GetAwaiter().GetResult();
 StudioTests.Run();

@@ -104,6 +104,12 @@ MusicKit key, desktop keyring or connection to Apple.
   in memory. It verifies the ES256 signature, encoding, IDs and 30-day
   lifetime, rejects the wrong curve, checks saved credential parsing and
   inspects the fixed `secret-tool` arguments without starting it.
+- `AppleConsentTests` uses an ephemeral loopback listener and synthetic
+  credentials. It checks origin and session validation, encrypted replies,
+  replay rejection, cancellation, denial and cleanup.
+  `tests/consent.test.mjs` simulates the browser and MusicKit, including
+  the click to authorize and the encrypted return to Girlie. Neither test
+  confirms that Apple accepts a particular developer token or browser origin.
 - `AppleApiCollectionsTests` exercises resource IDs, pagination, incomplete
   favorites and delayed confirmation of adds and removals.
   `ApplePlaylistsTests` checks editable playlists, creation and appending
@@ -113,8 +119,9 @@ MusicKit key, desktop keyring or connection to Apple.
 For an optional live check, open **Preferences → Set up API**. Try a
 developer token with **Use once**, check catalog search, then quit and
 reopen. A preexisting saved connection should be unchanged. To test
-personal access, add the Music User Token authorized for that app and open
-**Apple Library**. Check that changing the chart region leaves your
+personal access, choose **Authorize with Apple**, allow the popup and
+approve access on Apple's page. Return to Girlie, select **Use once** and
+open **Apple Library**. Check that changing the chart region leaves your
 library intact. Use a separate test keyring for **Check and save**,
 **Load saved** and **Forget**. Check that a locked keyring lets startup
 continue and that Forget removes the saved item. Keep tokens and private
