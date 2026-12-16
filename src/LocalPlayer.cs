@@ -84,7 +84,13 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             Option("demuxer-lavf-o", "protocol_whitelist=file");
             Option("audio-client-name", "Girlie Music");
             Option("volume", (volume * 100).ToString(CultureInfo.InvariantCulture));
-            if (silent) Option("ao", "null");
+            if (silent)
+            {
+                Option("ao", "null");
+                // The test sink's default 200 ms queue can leave time-pos
+                // behind a paused seek until playback resumes.
+                Option("ao-null-buffer", "0.02");
+            }
             else if (device != "auto") Option("audio-device", device);
             if (mpv_initialize(handle) < 0) throw new InvalidOperationException();
             stream.Register(handle);
