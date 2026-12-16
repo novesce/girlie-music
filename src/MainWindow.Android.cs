@@ -13,12 +13,16 @@ internal sealed partial class MainWindow
     private Control AndroidSection()
     {
         var info = AndroidPlayer.Available
-            ? "Apple Music opens in a separate Android window. Sign in there and choose Audio Quality in Settings. Some emulators can’t complete sign-in. Girlie’s usual player stays available."
+            ? "Use Open app to sign in or manage downloads. Choose Run hidden to play downloaded songs from Girlie without an Android window."
             : "To test Apple Music for Android, set up the Android 15 emulator and SDK tools as described in the README.";
         var install = Btn("Install APKM", PickAndroidPackage, "open");
         var open = Btn("Open app", () => OpenAndroid(), "music", true);
-        install.IsEnabled = open.IsEnabled = AndroidPlayer.Available;
-        return PreferenceCard("android player · experimental", "music", PageNote(info, size: 13), Row(6, open, install));
+        var hide = Btn("Run hidden", () => OpenAndroid(hidden: true));
+        var stop = Btn("Stop Android", () => ConfirmPreference("Stop Android?",
+            "This closes the Android player and stops its music. Your downloads and sign-in stay on the device.", "Stop", StopAndroid));
+        install.IsEnabled = open.IsEnabled = hide.IsEnabled = stop.IsEnabled = AndroidPlayer.Available;
+        return PreferenceCard("android player · experimental", "music", PageNote(info, size: 13),
+            Row(6, open, hide), Row(6, install, stop));
     }
 
     private Control AndroidDownloads()
@@ -29,7 +33,7 @@ internal sealed partial class MainWindow
             Btn("", () => AndroidControl("next"), "next", hint: "Next in Android"),
             Btn("", AndroidVolume, "volume", hint: "Android media volume"));
         return Card(Line("*,Auto,Auto", Col(3, Txt("Apple Music for Android", 16, bold: true),
-            PageNote("Offline songs are in Android’s Library → Downloaded.", size: 13)),
+            PageNote("Play downloads here. Open the app to manage them.", size: 13)),
             actions, Btn("Open app", () => OpenAndroid(), "music", true)), "#0effffff", 14);
     }
 
@@ -67,6 +71,20 @@ internal sealed partial class MainWindow
         }
     }
 
+    private void OfferAndroidSetup() => ConfirmPreference("Set up Apple Music",
+        "Choose your Apple Music APKM once. Girlie will verify it, install it on its Android device and open Apple Music for sign-in.",
+        "Choose APKM", PickAndroidPackage);
+
+    private async void StopAndroid()
+    {
+        try
+        {
+            await AndroidPlayer.StopAsync(androidLifetime.Token);
+            if (!closing) Toast("Android stopped.");
+        }
+        catch (Exception e) { if (!closing) Toast(e.Message); }
+    }
+
     private async void PickAndroidPackage()
     {
         try
@@ -85,7 +103,8 @@ internal sealed partial class MainWindow
         catch (Exception) { if (!closing) Toast("Unable to open the file picker."); }
     }
 
-    private async void OpenAndroid(JsonObject? song = null, string? package = null, bool download = false)
+    private async void OpenAndroid(JsonObject? song = null, string? package = null, bool download = false,
+        bool hidden = false, bool restart = false)
     {
         if (openingAndroid) { Toast("Android is already starting."); return; }
         if (song != null && !FavoriteSongs.Eligible(song)) { Toast("Choose a catalog song."); return; }
@@ -93,10 +112,19 @@ internal sealed partial class MainWindow
         Toast(package == null ? "Opening Apple Music on Android…" : "Checking the Apple Music package and starting Android…");
         try
         {
-            await AndroidPlayer.OpenAsync(package, song == null ? null : TextOf(song, "id"), Market, androidLifetime.Token);
+            await AndroidPlayer.OpenAsync(package, song == null ? null : TextOf(song, "id"), Market,
+                androidLifetime.Token, hidden, restart);
             if (closing) return;
-            Toast(download ? "In Apple Music, add the song to your library and choose Download." :
+            Toast(hidden ? "Android is running in the background. Choose Downloads → Apple Music." :
+                download ? "In Apple Music, add the song to your library and choose Download." :
                 "Use the Android window for Apple Music playback.");
+        }
+        catch (AndroidPlayer.MissingPackage) { if (!closing) OfferAndroidSetup(); }
+        catch (AndroidPlayer.WindowChange)
+        {
+            if (!closing) ConfirmPreference(hidden ? "Hide Android?" : "Show Android?",
+                "Changing window mode restarts the Android player and stops its music. Your downloads and sign-in stay on the device.",
+                "Restart", () => OpenAndroid(song, package, download, hidden, restart: true));
         }
         catch (Exception ex)
         {

@@ -14,7 +14,8 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args is ["--android-probe-worker"]) return AndroidRuntimeProbe.Worker();
-        if (args.Length > 0 && args[0] is "--android" or "--install-apkm" or "--install-android-runtime" or "--check-android-runtime")
+        if (args.Length > 0 && args[0] is "--android" or "--install-apkm" or "--install-android-runtime" or "--check-android-runtime" or "--sync-music" or "--android-downloads"
+            or "--android-background" or "--stop-android")
             return AndroidPlayer.Command(args).GetAwaiter().GetResult();
         return RunDesktop(args);
     }

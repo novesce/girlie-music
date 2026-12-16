@@ -15,7 +15,8 @@ while you use the desktop app.
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
 | Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
-| Test Apple Music for Android on Linux | [Open a song in the Android app](#apple-music-for-android) in a separate emulator window. |
+| Play Apple Music downloads | Choose [Downloads → Apple Music](#apple-music-for-android) to browse songs on your Android device and play them in the background. |
+| Move your own files between Linux and Android | Open [Downloads → Shared folder](#share-your-own-music) and click **Sync now**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
 Normal Apple Music playback uses a dedicated Firefox player with the Gecko engine. Full
@@ -182,11 +183,12 @@ Apple credentials, protected audio and decryption modules are not bundled.
 
 ## Apple Music for Android
 
-This experimental integration opens the **Apple Music Android app** in
-a separate window on this computer. Girlie can send a catalog song link
-and playback controls. The Android app handles its own account, quality
-settings and downloads. Apple may decline sign-in or protected playback
-on an emulator. The normal Firefox player works independently.
+Girlie’s experimental C# wrapper runs the **Apple Music Android app**
+in a dedicated emulator on this computer. You can browse downloaded songs
+and start playback in Girlie while Android runs in the background. The
+Android app handles sign-in, audio quality and subscription downloads.
+Apple may decline sign-in or playback on an emulator. Ordinary catalog
+streaming still uses Firefox. Neither player requires Kapple.
 
 **Choose the Google Play image.** In testing, Apple Music 7.1.0 beta
 returned to the app without signing in on the basic Android 15 image.
@@ -212,8 +214,12 @@ sdkmanager --sdk_root="$sdk" "platform-tools" "emulator" "build-tools;35.0.1" \
 ```
 
 To reuse another SDK, set `GIRLIE_ANDROID_SDK` to its absolute path
-before starting Girlie. Restart after installing the SDK. Open
-**Preferences → Android player → Install APKM** and select the archive.
+before starting Girlie. Restart after installing the SDK. Choose
+**Downloads → Apple Music**. If the app is missing, click **Choose APKM**
+and select your archive. Allow the Android window to open for sign-in.
+Girlie reuses the installed app on later launches. Use **Preferences →
+Android player → Install APKM** to update it manually.
+
 Girlie verifies the package, version and signing certificates on all
 three APKs before installing them together. The first boot can take a
 few minutes. The emulator uses a 16 GiB virtual data disk that grows
@@ -226,12 +232,12 @@ images does not carry over account data or downloads.
 
 ### Open a song and choose its quality
 
-1. Open **Downloads → Open app**. In Apple Music, open **⋮ → Settings →
+1. Open **Downloads → Apple Music → Open app**. In Apple Music, open **⋮ → Settings →
    Sign In**. Use Apple’s form for your account and verification code.
    Confirm that **Library** shows your music. If Settings still shows
    **Sign In**, the session did not complete.
 2. In Girlie, choose **… → Open in Apple Music for Android** on a
-   catalog song. The Android controls on **Downloads** send previous,
+   catalog song. The controls on **Downloads → Apple Music** send previous,
    play/pause and next when Apple Music is the only media session.
    If songs sound quieter than other desktop apps, click the **speaker**
    beside those controls. Use **Quieter** or **Louder** while music
@@ -244,22 +250,70 @@ images does not carry over account data or downloads.
    The app’s setting cannot guarantee bit-perfect output through the
    emulator, Linux audio system or headphones.
 4. In Apple Music, [add a song to your library and choose Download](https://support.apple.com/en-us/118288).
-   Listen under **Library → Downloaded** in Android. Subscription tracks
-   stay in the virtual device and cannot be exported as FLAC by Girlie.
+   Check **Library → Downloaded → Songs** in Android.
+5. Choose **Preferences → Android player → Run hidden** and confirm the
+   restart. Open **Downloads → Apple Music** in Girlie and click a song
+   to play it. Use the controls above the list to change tracks or pause.
 
-The same actions are available from the terminal. Replace the sample
-path and song ID with yours.
+### Manage the background player
+
+**Refresh** reads the list after you add or remove downloads. Girlie
+starts Android hidden when needed and reuses a running window if one
+is open. **Open app** brings up the Android interface for sign-in or
+managing downloads. Changing window mode restarts only the emulator,
+interrupting Android audio but keeping its data. You can shut it down
+with **Preferences → Android player → Stop Android**.
+
+Girlie uses ADB to navigate the app’s **Library → Downloaded → Songs**
+screen. Leave the Android controls alone during refresh. The scan keeps
+song titles and artists in memory and looks for the downloaded marker.
+It was tested with the English interface of Apple Music 7.1.0 beta.
+Different layouts or languages may require opening the app manually.
+The scan stops after 60 scrolls or when no new songs appear. Versions
+with identical titles and artists share a row. Use **Open app** to pick
+a specific version.
+
+Apple Music keeps subscription downloads on its Android disk. Girlie
+cannot convert those downloads to FLAC. If you also have a unique
+unprotected `Artist - Title.wav` or other supported audio file in your
+[configured music folder](#set-up-the-download-button-beside-a-song),
+**Local copy → FLAC** saves that file to **Linux files**. This matches
+artist and title only, so check the recording if you have multiple mixes.
+
+To run these actions from a terminal, replace the sample path and song
+ID. Use `--stop-android` before switching back to a visible window.
+`--android-background` restarts a visible emulator in the background.
+`--android-downloads` prints the count and leaves playback alone.
 
 ```bash
 girlie-music --install-apkm /path/to/apple-music.apkm
 girlie-music --android
 girlie-music --android 123456789
+girlie-music --android-background
+girlie-music --android-downloads
+girlie-music --show-android-downloads
+girlie-music --stop-android
 ```
+
+### Share your own music
+
+Go to **Downloads → Shared folder → Open folder**. Put regular audio
+files in **Girlie Shared** inside your Linux Music directory, or in
+`Music/GirlieShared` under Android’s internal storage. Click **Sync now**
+or run `girlie-music --sync-music` to copy new files in both directions.
+Then click a song to play the Linux copy or **Save as FLAC** to create
+a separate file in **Linux files**.
+
+Sync is manual. It skips conflicting names and never propagates deletions.
+Rename one of two conflicting files to keep both versions. Girlie handles
+top-level FLAC, WAV, AIFF, M4A, ALAC, MP3, AAC, Opus, OGG and OGA files
+up to 1 GiB each. It skips hidden files, symbolic links and subfolders.
+The shared folder has no access to Apple Music’s private downloads.
 
 ### If Android playback crackles
 
-Close the emulator window and reopen it with **Downloads → Open app**
-after updating Girlie. The audio settings take effect when the virtual
+After updating Girlie, choose **Preferences → Android player → Stop Android**
+and then **Run hidden** or **Open app**. The audio settings take effect when the virtual
 device starts. Your Android data stays in place.
 
 Girlie runs the emulator at 48 kHz with a 20 ms audio timer and extra
@@ -334,7 +388,7 @@ Downloads use a separate connection without browser cookies.
 
 ### Set up the download button beside a song
 
-Open **Downloads → Sources**. Choose a music folder, a JSON file of audio
+Open **Downloads → Linux files → Sources** (or **Downloads → Sources** without Android). Choose a music folder, a JSON file of audio
 links, or both. Click **Save and refresh**, then click the download arrow
 beside a catalog song. A matching copy starts saving immediately. The
 check mark opens the saved copy’s playback and folder controls.

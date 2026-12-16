@@ -117,7 +117,9 @@ internal sealed partial class MainWindow : Window
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
         ConfigurePlayer();
-        bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
+        bool showAndroid = args.Contains("--show-android-downloads") && AndroidPlayer.Available;
+        if (showAndroid) downloadTab = DownloadTab.Android;
+        bool offlineStart = showAndroid || args.Contains("--downloads"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
         page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
@@ -130,6 +132,7 @@ internal sealed partial class MainWindow : Window
             ReloadSources();
             pulse.Start();
             if (TextOf(prefs, "impulse") is { Length: > 0 } ir) SelectImpulse(ir);
+            if (showAndroid) ReadOffline();
             if (offlineStart) return;
             FetchCharts();
             if (signIn) SignIn();

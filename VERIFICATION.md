@@ -85,6 +85,28 @@ audio path. It does not establish equal perceived loudness on different
 tracks, the subscription codec, or offline playback. The volume dialog
 was also tested against a simulated ADB service at 1060 × 700.
 
+### Download list and shared music
+
+The managed tests cover hidden launch flags, Android screen parsing,
+download markers, Unicode, controls obscured by the mini player and
+rejection of foreign windows and forms. Shared folder tests exercise
+the transfer commands against temporary directories, including filename
+quoting, conflicts, linked files and interrupted transfers.
+
+An isolated 980 × 698 desktop session with simulated ADB output showed
+the first-use APKM prompt on a missing install. With synthetic songs,
+the list forwarded a click to the matching row. Only the song with a
+matching local file offered **Local copy → FLAC**. Saving that copy
+sent no playback tap. Both that action and **Save as FLAC** in the
+shared folder preserved the decoded samples of a generated 48 kHz WAV.
+
+On the dedicated Google Play emulator, a restart with `-qt-hide-window`
+kept the 48 kHz audio output registered and left no visible emulator
+window. A refresh found one downloaded song with playback paused.
+This check did not start the song or disconnect the network. Test WAV
+files copied in both directions and matched byte for byte. A second
+sync recognized both as unchanged.
+
 ### Android audio timing
 
 On this Linux test system, a steady 997 Hz stereo tone revealed short

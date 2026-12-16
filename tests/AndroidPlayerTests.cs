@@ -30,6 +30,12 @@ internal static class AndroidPlayerTests
             !AndroidPlayer.IsProfile(name, path + "KO"), "name and path must both match");
         var desktopLatency = Environment.GetEnvironmentVariable("PULSE_LATENCY_MSEC");
         var emulator = AndroidPlayer.EmulatorStart();
+        var background = AndroidPlayer.EmulatorStart(hidden: true);
+        Check(!emulator.ArgumentList.Contains("-qt-hide-window") &&
+            background.ArgumentList.SequenceEqual(emulator.ArgumentList.Append("-qt-hide-window")) &&
+            !background.ArgumentList.Contains("-no-window") &&
+            background.Environment["QEMU_AUDIO_DAC_FIXED_FREQ"] == "48000",
+            "hide the window without changing the profile or disabling sound");
         Check(emulator.Environment["QEMU_AUDIO_DAC_FIXED_FREQ"] == "48000" &&
             emulator.Environment["QEMU_AUDIO_TIMER_PERIOD"] == "50" &&
             emulator.Environment["QEMU_PA_SAMPLES"] == "4096" &&

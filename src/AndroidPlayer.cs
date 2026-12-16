@@ -6,7 +6,7 @@ namespace GirlieMusic;
 
 // Android owns sign-in, playback and offline data. Only talk to our named
 // local emulator. A USB phone or another AVD must never receive an install.
-internal static class AndroidPlayer
+internal static partial class AndroidPlayer
 {
     private const string Package = "com.apple.android.music";
     private const string PlayImage = "system-images/android-35/google_apis_playstore/x86_64";
@@ -134,7 +134,7 @@ internal static class AndroidPlayer
             """);
     }
 
-    internal static ProcessStartInfo EmulatorStart()
+    internal static ProcessStartInfo EmulatorStart(bool hidden = false)
     {
         var start = new ProcessStartInfo(Emulator) { UseShellExecute = false, WorkingDirectory = Root };
         LocalServer(start);
@@ -156,6 +156,9 @@ internal static class AndroidPlayer
         };
         foreach (var arg in new[] { "-avd", Profile, "-gpu", gpu, "-accel", "on", "-no-metrics", "-no-snapshot", "-no-boot-anim" })
             start.ArgumentList.Add(arg);
+        // The headless (-no-window) binary in the Linux SDK lacks PulseAudio.
+        // The hidden Qt renderer keeps audio working without mapping a window.
+        if (hidden) start.ArgumentList.Add("-qt-hide-window");
         start.Environment["ANDROID_HOME"] = Sdk;
         start.Environment["ANDROID_SDK_ROOT"] = Sdk;
         start.Environment["ANDROID_AVD_HOME"] = AvdHome;
@@ -163,26 +166,89 @@ internal static class AndroidPlayer
         return start;
     }
 
-    private static Process Start() => Process.Start(EmulatorStart()) ??
+    private static Process Start(bool hidden) => Process.Start(EmulatorStart(hidden)) ??
         throw new IOException("Couldn’t start the Android emulator.");
 
-    private static async Task<string> Connect(CancellationToken token)
+    internal sealed class MissingPackage() : IOException("Choose your Apple Music APKM to finish setup.");
+    internal sealed class WindowChange() : IOException("Use --stop-android before switching Android window modes.");
+
+    private static string HiddenBoot => Path.Combine(Root, Profile + ".hidden");
+    private static async Task<string> BootId(string serial, CancellationToken token)
+    {
+        var id = await Query(token, "-s", serial, "shell", "cat", "/proc/sys/kernel/random/boot_id");
+        if (!Guid.TryParseExact(id, "D", out _)) throw new IOException("Couldn’t identify the running Android session.");
+        return id;
+    }
+
+    private static async Task ShutDown(string serial, CancellationToken token)
+    {
+        if (!await Owns(serial, token)) throw new IOException("The Android profile changed.");
+        await Query(token, "-s", serial, "emu", "kill");
+        for (int i = 0; i < 40; i++)
+        {
+            await Task.Delay(500, token);
+            if (!await Owns(serial, token)) { await Task.Delay(1800, token); return; }
+        }
+        throw new IOException("Android is still closing. Try again.");
+    }
+
+    internal static async Task StopAsync(CancellationToken token)
+    {
+        if (!await Gate.WaitAsync(0, token)) throw new IOException("Another Android action is running.");
+        try
+        {
+            var serial = await Running(token);
+            if (serial != null) await ShutDown(serial, token);
+        }
+        finally { Gate.Release(); }
+    }
+
+    // A library refresh or shared-folder sync reuses either mode. On cold
+    // start both run invisibly. Only an explicit window request changes mode.
+    private static async Task<string> Connect(CancellationToken token, bool? hidden = null, bool restart = false)
     {
         Configure();
         var serial = await Running(token);
-        using var emulator = serial == null ? Start() : null;
+        if (serial != null && hidden.HasValue)
+        {
+            var marker = File.Exists(HiddenBoot) ? await File.ReadAllTextAsync(HiddenBoot, token) : "";
+            // The UI can be closed while a guest is still booting. In that
+            // case don't mistake an unmarked background process for a window.
+            if (marker == "starting" || (marker == await BootId(serial, token)) != hidden.Value)
+            {
+                if (!restart) throw new WindowChange();
+                await ShutDown(serial, token);
+                serial = null;
+            }
+        }
+        if (serial == null && hidden != false) await File.WriteAllTextAsync(HiddenBoot, "starting", token);
+        using var emulator = serial == null ? Start(hidden ?? true) : null;
         while (true)
         {
             serial ??= await Running(token);
             if (serial != null && await Query(token, "-s", serial, "shell", "getprop", "sys.boot_completed") == "1")
+            {
+                if (emulator != null)
+                {
+                    if (hidden == false) File.Delete(HiddenBoot);
+                    else
+                    {
+                        var id = await BootId(serial, token);
+                        var temp = HiddenBoot + "." + Guid.NewGuid().ToString("N");
+                        await File.WriteAllTextAsync(temp, id, token);
+                        File.Move(temp, HiddenBoot, true);
+                    }
+                }
                 return serial;
+            }
             if (emulator is { HasExited: true, ExitCode: not 0 })
                 throw new IOException("Android didn’t start. Check KVM access and the Android 15 installation.");
             await Task.Delay(1000, token);
         }
     }
 
-    internal static async Task OpenAsync(string? package, string? songId, string market, CancellationToken token)
+    internal static async Task OpenAsync(string? package, string? songId, string market, CancellationToken token,
+        bool hidden = false, bool restart = false)
     {
         var link = songId == null ? null : SongUrl(songId, market);
         if (!await Gate.WaitAsync(0, token)) throw new IOException("Android is already starting.");
@@ -191,24 +257,29 @@ internal static class AndroidPlayer
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(4));
             token = timeout.Token;
-            var serial = await Connect(token);
+            var serial = await Connect(token, hidden, restart);
             if (package != null)
                 await AndroidPackage.InstallAsync(Path.GetFullPath(package), serial,
                     Path.Combine(Sdk, "build-tools", "35.0.1", "apksigner"), token);
-            if (!await Owns(serial, token))
-                throw new IOException("The Girlie Android profile disconnected.");
-            if (!(await Query(token, "-s", serial, "shell", "pm", "path", Package)).StartsWith("package:", StringComparison.Ordinal))
-                throw new IOException("Choose Install APKM in Preferences to add Apple Music to the Girlie Android profile.");
-            const string activity = Package + "/.common.MainActivity";
-            var result = link == null
-                ? await Query(token, "-s", serial, "shell", "am", "start", "-W", "-n", activity,
-                    "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
-                : await Query(token, "-s", serial, "shell", "am", "start", "-W", "-n", activity,
-                    "-a", "android.intent.action.VIEW", "-d", link);
-            if (!result.Contains("Status: ok", StringComparison.Ordinal) || result.Contains("Error:", StringComparison.Ordinal))
-                throw new IOException("Android couldn’t open Apple Music. Check the installed app.");
+            await StartMusic(serial, link, token);
         }
         finally { Gate.Release(); }
+    }
+
+    private static async Task StartMusic(string serial, string? link, CancellationToken token)
+    {
+        if (!await Owns(serial, token))
+            throw new IOException("The Girlie Android profile disconnected.");
+        if (!(await Query(token, "-s", serial, "shell", "pm", "path", Package)).StartsWith("package:", StringComparison.Ordinal))
+            throw new MissingPackage();
+        const string activity = Package + "/.common.MainActivity";
+        var result = link == null
+            ? await Query(token, "-s", serial, "shell", "am", "start", "-W", "-n", activity,
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+            : await Query(token, "-s", serial, "shell", "am", "start", "-W", "-n", activity,
+                "-a", "android.intent.action.VIEW", "-d", link);
+        if (!result.Contains("Status: ok", StringComparison.Ordinal) || result.Contains("Error:", StringComparison.Ordinal))
+            throw new IOException("Android couldn’t open Apple Music. Check the installed app.");
     }
 
     internal static bool MusicOnly(string sessions)
@@ -219,7 +290,8 @@ internal static class AndroidPlayer
 
     internal static async Task ControlAsync(string key, CancellationToken token)
     {
-        if (key is not ("play-pause" or "previous" or "next")) throw new ArgumentException("Invalid playback control.");
+        if (key is not ("play-pause" or "previous" or "next" or "play" or "pause" or "stop"))
+            throw new ArgumentException("Invalid playback control.");
         var serial = await Running(token);
         if (serial == null || !MusicOnly(await Query(token, "-s", serial, "shell", "cmd", "media_session", "list-sessions")))
             throw new IOException("Start a song in Apple Music on Android first.");
@@ -267,6 +339,22 @@ internal static class AndroidPlayer
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(8));
         try
         {
+            if (args is ["--stop-android"])
+            {
+                await StopAsync(stop.Token);
+                return 0;
+            }
+            if (args is ["--sync-music"])
+            {
+                Console.WriteLine(await ShareAsync(stop.Token));
+                return 0;
+            }
+            if (args is ["--android-downloads"])
+            {
+                var songs = await ReadDownloadsAsync(null, stop.Token);
+                Console.WriteLine($"Apple Music downloads found: {songs.Count}");
+                return 0;
+            }
             if (args is ["--install-android-runtime"] or ["--check-android-runtime"])
             {
                 if (args[0] == "--install-android-runtime")
@@ -277,6 +365,8 @@ internal static class AndroidPlayer
                 return 0;
             }
             if (args is ["--install-apkm", _]) await OpenAsync(args[1], null, "", stop.Token);
+            else if (args is ["--android-background"])
+                await OpenAsync(null, null, "", stop.Token, hidden: true, restart: true);
             else if (args is ["--android"] or ["--android", _]) await OpenAsync(null, args.ElementAtOrDefault(1), "", stop.Token);
             else throw new ArgumentException("Use --install-apkm FILE or --android [SONG_ID].");
             Console.WriteLine("Sent the request to Apple Music in the Girlie Android profile.");

@@ -318,9 +318,9 @@ internal sealed partial class MainWindow
         return button;
     }
 
-    private Control DownloadsPage()
+    private Control LinuxDownloads()
     {
-        var heading = Line("*,Auto,Auto,Auto", DisplayText("downloads", 44),
+        var heading = Line("*,Auto,Auto,Auto", DisplayText(AndroidPlayer.Available ? "local music" : "downloads", AndroidPlayer.Available ? 26 : 44),
             Btn("", RefreshDownloads, "reload", hint: "Refresh downloads"), Btn("Sources", ManageSources, "link"),
             Btn("Open folder", OpenDownloads, "open"));
         var filter = Input("Filter downloads");
@@ -331,7 +331,7 @@ internal sealed partial class MainWindow
             Background = Brushes.Transparent,
             BorderThickness = new Thickness(0),
             Padding = new Thickness(0),
-            ItemTemplate = new FuncDataTemplate<JsonObject>((track, _) => DownloadRow(track)),
+            ItemTemplate = new FuncDataTemplate<JsonObject>((track, _) => track == null ? new Border() : DownloadRow(track)),
             Styles = { new Style(x => x.OfType<ListBoxItem>()) { Setters = {
                 new Setter(PaddingProperty, new Thickness(0)), new Setter(MarginProperty, new Thickness(0,1)),
                 new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch) } } }
@@ -345,7 +345,6 @@ internal sealed partial class MainWindow
         var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 5 };
         var section = Line("Auto,*,Auto", DisplayText("saved tracks", 26), count, filter);
         var head = Col(20, heading, DownloadForm(filter.Clear), Col(10, section, new Border { Height = 1, Background = Ink("#19ffffff") }));
-        if (AndroidPlayer.Available) head.Children.Insert(1, AndroidDownloads());
         var content = new Grid { Children = { tracks, empty } };
         Grid.SetRow(content, 1);
         panel.Children.Add(head);

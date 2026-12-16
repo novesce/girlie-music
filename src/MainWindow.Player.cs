@@ -156,7 +156,9 @@ internal sealed partial class MainWindow
         else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
         else if (page == "Downloads")
         {
-            if (downloads.Count > 0) PlayDownload(0);
+            if (downloadTab == DownloadTab.Android) AndroidControl("play-pause");
+            else if (downloadTab == DownloadTab.Shared) Toast("Choose a song from the shared folder.");
+            else if (downloads.Count > 0) PlayDownload(0);
             else Toast("Save a song first to play it offline.");
         }
         else if (page == "Queue" && Songs().Count > 0) PlayQueued(0);
@@ -213,6 +215,13 @@ internal sealed partial class MainWindow
     private void MediaCommand(string action, double value)
     {
         if (closing) return;
+        if (page == "Downloads" && downloadTab == DownloadTab.Android && !isLocal && !loading &&
+            !apple.IsStation && apple.Duration <= 0 && TextOf(current, "id") == "" &&
+            action is "play" or "pause" or "previous" or "next" or "stop")
+        {
+            AndroidControl(action);
+            return;
+        }
         switch (action)
         {
             case "raise": if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); break;

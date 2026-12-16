@@ -110,9 +110,12 @@ internal static class DownloadsTests
             Check(original.AsSpan().StartsWith("fLaC"u8), "published FLAC");
             if (OperatingSystem.IsLinux())
                 Check(File.GetUnixFileMode(song) == (UnixFileMode.UserRead | UnixFileMode.UserWrite), "file permissions");
-            var other = Path.Combine(root.FullName, "A #1.wav");
+            var shared = Directory.CreateDirectory(Path.Combine(root.FullName, "Girlie Shared"));
+            var other = Path.Combine(shared.FullName, "A #1.wav");
             await File.WriteAllBytesAsync(other, Wave());
-            await downloads.Save(new Uri(other).AbsoluteUri, Update, default);
+            var source = OperatingSystem.IsLinux() ? AndroidMusicShare.LocalFiles(shared.FullName).Single() : other;
+            await downloads.Save(new Uri(source).AbsoluteUri, Update, default);
+            Check(File.ReadAllBytes(other).SequenceEqual(Wave()), "shared WAV stays unchanged after saving FLAC");
             Check(File.Exists(Path.Combine(library, "A #1 (2).flac")) &&
                 File.ReadAllBytes(song).SequenceEqual(original), "original not overwritten");
             var list = new Downloads(url, client).List();

@@ -197,9 +197,21 @@ internal sealed partial class DownloadSources
         return path;
     }
 
-    public string? Resolve(JsonObject song)
+    // The Android download list only supplies artist and title. Match
+    // a unique local Artist - Title file, never a catalog link or a guess.
+    private string? LocalCopy(AndroidSong song)
     {
-        var path = Lookup(song);
+        var artist = Normal(song.Artist);
+        var title = Normal(song.Title);
+        return artist == "" || title == "" ? null : files.GetValueOrDefault($"{artist}\0{title}");
+    }
+
+    public bool HasMatch(AndroidSong song) => LocalCopy(song) != null;
+    public string? Resolve(AndroidSong song) => Validate(LocalCopy(song));
+    public string? Resolve(JsonObject song) => Validate(Lookup(song));
+
+    private static string? Validate(string? path)
+    {
         if (path == null || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return path;
         try
         {
