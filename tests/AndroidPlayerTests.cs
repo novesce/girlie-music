@@ -28,6 +28,15 @@ internal static class AndroidPlayerTests
         Check(AndroidPlayer.IsProfile(name, path), "dedicated AVD");
         Check(!AndroidPlayer.IsProfile("Other\nOK", path) && !AndroidPlayer.IsProfile(name, "/other\nOK") &&
             !AndroidPlayer.IsProfile(name, path + "KO"), "name and path must both match");
+        var desktopLatency = Environment.GetEnvironmentVariable("PULSE_LATENCY_MSEC");
+        var emulator = AndroidPlayer.EmulatorStart();
+        Check(emulator.Environment["QEMU_AUDIO_DAC_FIXED_FREQ"] == "48000" &&
+            emulator.Environment["QEMU_AUDIO_TIMER_PERIOD"] == "50" &&
+            emulator.Environment["QEMU_PA_SAMPLES"] == "4096" &&
+            emulator.Environment["PULSE_LATENCY_MSEC"] == "144", "Android mixer timing");
+        Check(Environment.GetEnvironmentVariable("PULSE_LATENCY_MSEC") == desktopLatency &&
+            emulator.ArgumentList.Contains("-gpu") && emulator.ArgumentList.Contains(AndroidPlayer.Profile) &&
+            !emulator.ArgumentList.Contains("-wipe-data"), "preserve desktop and guest data");
         const string session = "Sessions:\n  tag=androidx.media3.session.id.com.apple.android.music, package=com.apple.android.music\n";
         Check(AndroidPlayer.MusicOnly(session), "single Apple Music session");
         Check(AndroidPlayer.ParseVolume("[V] Connecting to AudioService\r\n[V] volume is 5 in range [0..15]\r\n") == (5, 15)

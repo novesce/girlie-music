@@ -256,6 +256,20 @@ girlie-music --android
 girlie-music --android 123456789
 ```
 
+### If Android playback crackles
+
+Close the emulator window and reopen it with **Downloads → Open app**
+after updating Girlie. The audio settings take effect when the virtual
+device starts. Your Android data stays in place.
+
+Girlie runs the emulator at 48 kHz with a 20 ms audio timer and extra
+buffering. This can add a little playback delay. The changes apply only
+to the emulator process. Linux audio settings and Firefox are unchanged.
+For graphics, Girlie uses the host GPU to reduce CPU usage. If the Android
+window renders incorrectly, close it and try
+`GIRLIE_ANDROID_GPU=software girlie-music --android` or set
+`GIRLIE_ANDROID_GPU=auto` to let the emulator choose.
+
 ## Spatial effects
 
 Press **Ctrl+,** and open **Spatial effects**. Choose **Import WAV** to

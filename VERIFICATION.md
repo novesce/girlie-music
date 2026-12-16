@@ -85,6 +85,26 @@ audio path. It does not establish equal perceived loudness on different
 tracks, the subscription codec, or offline playback. The volume dialog
 was also tested against a simulated ADB service at 1060 × 700.
 
+### Android audio timing
+
+On this Linux test system, a steady 997 Hz stereo tone revealed short
+gaps even while PipeWire and the desktop processor reported zero buffer
+misses. We used a 48 kHz Android AudioTrack in separate clean Android 15
+Google Play profiles, each routed to a silent PipeWire output. No Apple
+account, music or Bluetooth device was involved in this tone test.
+
+To compare waveforms, ignore the first and last 50 ms. For each sample,
+measure the difference between the sum of its two neighbors and
+`2 × cos(2π × 997 / 48000)` times the sample. Count differences over 5%
+of the median 1 ms RMS, grouping detections within 2 ms of one another.
+The original configuration produced 92 groups in 8.9 seconds. At 48 kHz,
+a 50 Hz emulator audio timer, 4096 samples and a 144 ms PulseAudio latency
+request, one group remained in 30.9 seconds. There were no full 1 ms
+level drops below 60% of the median in that run. A repeat had one
+43 ms gap near startup and no further breaks over the next 25 seconds.
+These measurements include the monitoring path. They do not rule out
+brief startup glitches or occasional clicks under load.
+
 An accepted link does not prove playback. To test a subscription, check
 that the Android library shows your music, play a song past 90 seconds
 and check its quality indicator in Apple Music. Try the Android controls

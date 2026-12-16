@@ -118,7 +118,7 @@ internal static class AndroidPlayer
             hw.camera.back=none
             hw.camera.front=none
             hw.gpu.enabled=yes
-            hw.gpu.mode=swiftshader
+            hw.gpu.mode=auto
             hw.lcd.width=900
             hw.lcd.height=1440
             hw.lcd.density=320
@@ -134,19 +134,37 @@ internal static class AndroidPlayer
             """);
     }
 
-    private static Process Start()
+    internal static ProcessStartInfo EmulatorStart()
     {
         var start = new ProcessStartInfo(Emulator) { UseShellExecute = false, WorkingDirectory = Root };
         LocalServer(start);
         start.Environment["QT_QPA_PLATFORM"] = "xcb";
-        foreach (var arg in new[] { "-avd", Profile, "-accel", "on", "-no-metrics", "-no-snapshot", "-no-boot-anim" })
+        // Android mixes at 48 kHz and delivers 544 frames about every 11.3 ms.
+        // Polling at 100 Hz can exhaust the guest queue and insert a short
+        // silence pad every few callbacks. Give it 20 ms between mixer runs.
+        start.Environment["QEMU_AUDIO_DAC_FIXED_FREQ"] = "48000";
+        start.Environment["QEMU_AUDIO_TIMER_PERIOD"] = "50";
+        start.Environment["QEMU_PA_SAMPLES"] = "4096";
+        start.Environment["PULSE_LATENCY_MSEC"] = "144";
+        // Override the SwiftShader setting in existing profiles too. Avoid
+        // rewriting an existing AVD or changing the desktop audio service.
+        var gpu = Environment.GetEnvironmentVariable("GIRLIE_ANDROID_GPU") switch
+        {
+            "software" => "software",
+            "auto" => "auto",
+            _ => "host"
+        };
+        foreach (var arg in new[] { "-avd", Profile, "-gpu", gpu, "-accel", "on", "-no-metrics", "-no-snapshot", "-no-boot-anim" })
             start.ArgumentList.Add(arg);
         start.Environment["ANDROID_HOME"] = Sdk;
         start.Environment["ANDROID_SDK_ROOT"] = Sdk;
         start.Environment["ANDROID_AVD_HOME"] = AvdHome;
         start.Environment["ANDROID_EMULATOR_HOME"] = Path.Combine(Root, "emulator-user");
-        return Process.Start(start) ?? throw new IOException("Couldn’t start the Android emulator.");
+        return start;
     }
+
+    private static Process Start() => Process.Start(EmulatorStart()) ??
+        throw new IOException("Couldn’t start the Android emulator.");
 
     private static async Task<string> Connect(CancellationToken token)
     {
