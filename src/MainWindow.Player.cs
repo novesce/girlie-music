@@ -25,7 +25,8 @@ internal sealed partial class MainWindow
     private double position => isLocal ? local.Position : apple.Position;
     private double duration => isLocal ? local.Duration : apple.Duration;
     private JsonObject current => isLocal ? localInfo : apple.Track;
-    private bool shuffle, hasSession, seeking, volumeUpdating, discordActive;
+    private JsonObject nowPlaying => isStation ? apple.RadioSong ?? current : current;
+    private bool shuffle, hasSession, seeking, volumeUpdating, discordActive, radioDeck;
     private int repeat;
     private double volume, lastVolume = .7;
     private string recorded = "", deckId = "";
@@ -243,9 +244,16 @@ internal sealed partial class MainWindow
     private void Report()
     {
         if (closing) return;
+        var track = nowPlaying.DeepClone();
+        if (isStation)
+        {
+            // Desktop controllers still control the station, with no seeking or skipping.
+            track["stationId"] = TextOf(current, "stationId");
+            track["url"] = TextOf(current, "url");
+        }
         var state = new JsonObject
         {
-            ["track"] = current.DeepClone(),
+            ["track"] = track,
             ["playing"] = playing,
             ["position"] = position,
             ["duration"] = duration,
@@ -266,9 +274,10 @@ internal sealed partial class MainWindow
     private void UpdatePlayback()
     {
         if (closing || play == null) return;
-        var song = current;
+        if (radioDeck != isStation) BuildDeck();
+        var song = nowPlaying;
         var id = TextOf(song, "id"); var title = TextOf(song, "title");
-        if (playing && !offline && !direct && !isVideo && id.Length > 0 && id != recorded)
+        if (playing && !offline && !direct && !isVideo && !isStation && id.Length > 0 && id != recorded)
         {
             recorded = id;
             if (Flag(prefs, "historyEnabled", true)) Send("recent", new { track = song });
@@ -276,8 +285,9 @@ internal sealed partial class MainWindow
         var label = isLocal ? (loading ? "Buffering…" : SourceLabel()) :
             isVideo ? (loading ? "Loading video…" : "Apple Music video") :
             apple.Loading ? "Loading Apple Music…" : apple.Preview ? "Apple Music preview" :
-            apple.IsStation ? "Live  ·  Apple Music Radio" : apple.ProtectedAudio ? "Apple Music" : "";
-        var key = $"{id}/{title}/{TextOf(song, "artist")}/{label}/{playing}";
+            isStation ? "Live  ·  " + (apple.RadioSong == null ? "Apple Music Radio" : TextOf(current, "title")) :
+            apple.ProtectedAudio ? "Apple Music" : "";
+        var key = $"{id}/{title}/{TextOf(song, "artist")}/{TextOf(song, "artwork")}/{label}/{playing}/{TextOf(current, "stationId")}";
         if (deckId != key)
         {
             deckId = key; Title = title.Length > 0 ? title + " · Girlie Music" : "Girlie Music";
@@ -293,7 +303,8 @@ internal sealed partial class MainWindow
             }
             if (title.Length > 0)
             {
-                ToolTip.SetTip(details, title + " · Audio details");
+                ToolTip.SetTip(details, isStation && apple.RadioSong != null ?
+                    $"{title} · {TextOf(song, "artist")} · {TextOf(current, "title")}" : title + " · Audio details");
                 details.Cursor = Hand;
                 details.PointerPressed += (_, e) => { if (e.GetCurrentPoint(details).Properties.IsLeftButtonPressed) AudioDetails(); };
             }
@@ -315,7 +326,7 @@ internal sealed partial class MainWindow
             };
             now.Child = direct && lossless != null && !mini ?
                 Line("Auto,*,Auto", art, details, Btn("", SaveStream, "download", hint: "Save stream as FLAC")) :
-                id.Length > 0 && !isVideo ? Line("Auto,*,Auto", art, details, mini ? Heart(song) : Row(0, Heart(song), DownloadButton(song))) :
+                id.Length > 0 && !isVideo ? Line("Auto,*,Auto", art, details, mini || isStation ? Heart(song) : Row(0, Heart(song), DownloadButton(song))) :
                 Line("Auto,*", art, details);
             bool showPause = playing || loading;
             play.Content = Icon(showPause ? "pause" : "play", 21, Accent);
@@ -395,16 +406,17 @@ internal sealed partial class MainWindow
     private void BuildDeck()
     {
         deckId = "";
+        radioDeck = isStation;
         now = new Border();
         play = TransportButton("play", Toggle, "Play", true);
         var controls = Row(mini ? 9 : 13);
         controls.ZIndex = 1;
         controls.HorizontalAlignment = HorizontalAlignment.Center;
-        if (!mini) controls.Children.Add(Mode("shuffle", "Shuffle", shuffle));
-        controls.Children.Add(TransportButton("previous", () => Advance(true), "Previous"));
+        if (!radioDeck && !mini) controls.Children.Add(Mode("shuffle", "Shuffle", shuffle));
+        if (!radioDeck) controls.Children.Add(TransportButton("previous", () => Advance(true), "Previous"));
         controls.Children.Add(play);
-        controls.Children.Add(TransportButton("next", () => Advance(), "Next"));
-        if (!mini) controls.Children.Add(Mode("repeat", new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat], repeat > 0));
+        if (!radioDeck) controls.Children.Add(TransportButton("next", () => Advance(), "Next"));
+        if (!radioDeck && !mini) controls.Children.Add(Mode("repeat", new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat], repeat > 0));
         Button Mode(string name, string hint, bool enabled)
         {
             var btn = Btn("", () => Command(name), name, hint: hint);
@@ -418,7 +430,8 @@ internal sealed partial class MainWindow
         seek.AddHandler(PointerReleasedEvent, (_, _) => { if (seeking) Seek(seek.Value); seeking = false; }, RoutingStrategies.Tunnel, true);
         seek.PointerCaptureLost += (_, _) => { if (seeking) Seek(seek.Value); seeking = false; };
         seek.KeyUp += (_, _) => Seek(seek.Value);
-        var transport = Col(2, controls, Line("Auto,*,Auto", elapsed, seek, remaining));
+        var transport = Col(2, controls);
+        if (!radioDeck) transport.Children.Add(Line("Auto,*,Auto", elapsed, seek, remaining));
         transport.MaxWidth = 580;
         mute = Btn("", () => Command("mute"), volume > 0 ? "volume" : "muted", hint: "Mute");
         volumeBar = DeckSlider("Volume", volume);
@@ -449,6 +462,7 @@ internal sealed partial class MainWindow
         };
         footer.Padding = new(mini ? 14 : 32, 8);
         footer.BorderBrush = Ink("#24ffffff"); footer.BorderThickness = new(0, 1, 0, 0);
-        footer.Child = Line(mini ? "1*,1.25*,Auto" : "30*,40*,30*", now, transport, tools);
+        var columns = radioDeck ? (mini ? "*,Auto,Auto" : "36*,28*,36*") : (mini ? "1*,1.25*,Auto" : "30*,40*,30*");
+        footer.Child = Line(columns, now, transport, tools);
     }
 }

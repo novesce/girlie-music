@@ -166,6 +166,109 @@ test('live radio and songs use distinct queues and polling never restarts the st
     assert.equal(kit.isPlaying, true);
 });
 
+const cover = 'https://is1-ssl.mzstatic.com/image/thumb/Music';
+function radioEvent(ids, title = 'Single') {
+    return {
+        title, performer: 'Artist', album: 'Album', blob: 'private',
+        links: [{ description: 'artworkURL_390x', url: cover + '/original/390x390bb.jpg?private' }],
+        storefrontAdamIds: Object.fromEntries(ids.map((id, i) => [143441 + i, id]))
+    };
+}
+function edition(id, art = 'original', name = 'Single') {
+    return { type: 'songs', id, attributes: {
+        name, artistName: 'Artist', albumName: 'Album', playParams: { id, kind: 'song' },
+        artwork: { url: cover + '/' + art + '/{w}x{h}bb.jpg' }
+    } };
+}
+async function radioFixture(rows) {
+    const { api, kit } = fixture();
+    const listeners = new Set(), lookups = [];
+    kit.isAuthorized = true;
+    kit.addEventListener = (type, fn) => { if (type === 'timedMetadataDidChange') listeners.add(fn); };
+    kit.removeEventListener = (type, fn) => { if (type === 'timedMetadataDidChange') listeners.delete(fn); };
+    kit.setQueue = async ({ station }) => { kit.nowPlayingItem = { type: 'radioStation', id: station }; };
+    const storefront = kit.api.music;
+    kit.api.music = async (path, params) => {
+        if (path !== '/v1/catalog/us/songs') return storefront(path);
+        lookups.push(params.ids);
+        return { data: { data: await rows(params.ids) } };
+    };
+    let serial = 0;
+    async function tune(station) {
+        api.read(++serial, '', false, station);
+        await setImmediate();
+    }
+    await tune('ra.123');
+    const emit = event => { for (const fn of listeners) fn(event); };
+    const song = () => api.read(serial, '', false).radioSong;
+    return { api, tune, emit, song, lookups };
+}
+
+test('a player without timed metadata can still tune and stop a station', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    kit.addEventListener = () => { throw new Error('Unsupported event'); };
+    api.read(1, '', false, 'ra.123');
+    await setImmediate();
+    assert.equal(api.read(1, '', false).phase, 'started');
+    assert.ok(!api.read(1, '', false).radioSong);
+    assert.equal(await api.stopStation(), true);
+    assert.deepEqual(calls, ['station ra.123', 'play', 'stop']);
+});
+
+test('a radio heart uses the catalog edition matching the broadcast artwork', async () => {
+    const { emit, song, lookups } = await radioFixture(() => [edition('11', 'deluxe'), edition('22')]);
+    assert.ok(!song());
+    emit(radioEvent(['11', '22', '22']));
+    await setImmediate();
+    const track = song();
+    assert.equal(track.id, '22');
+    assert.equal(track.title, 'Single');
+    assert.equal(track.artist, 'Artist');
+    assert.equal(track.album, 'Album');
+    assert.match(track.artwork, /\/original\//);
+    assert.match(track.url, /^https:\/\/music\.apple\.com\/(us\/)?song\/22$/);
+    assert.doesNotMatch(JSON.stringify(track), /private|blob|storefrontAdamIds|radioStation/);
+    assert.deepEqual(lookups, ['11,22']);
+    emit({});
+    await setImmediate();
+    assert.ok(!song());
+});
+
+test('ambiguous editions or missing catalog IDs show radio text without a heart', async () => {
+    const { emit, song, lookups } = await radioFixture(() => [edition('11'), edition('22')]);
+    emit(radioEvent(['11', '22']));
+    await setImmediate();
+    assert.equal(song().title, 'Single');
+    assert.ok(!song().id);
+    emit(radioEvent([], 'Acoustic set'));
+    await setImmediate();
+    assert.equal(song().title, 'Acoustic set');
+    assert.ok(!song().id);
+    assert.equal(lookups.length, 1);
+});
+
+test('late radio lookups cannot attach a previous song to a new segment, station or stopped stream', async () => {
+    for (const action of ['song', 'station', 'stop']) {
+        const first = Promise.withResolvers();
+        const { api, emit, song, tune, lookups } = await radioFixture(ids =>
+            ids === '11' ? first.promise : [edition('22', 'original', 'Next')]);
+        emit(radioEvent(['11']));
+        await setImmediate();
+        assert.deepEqual(lookups, ['11']);
+        if (action === 'song') emit(radioEvent(['22'], 'Next'));
+        if (action === 'station') await tune('ra.456');
+        if (action === 'stop') await api.stopStation();
+        await setImmediate();
+        first.resolve([edition('11')]);
+        await setImmediate();
+        if (action === 'song') {
+            assert.equal(song().title, 'Next');
+            assert.equal(song().id, '22');
+        } else assert.ok(!song(), action);
+    }
+});
+
 test('radio pause ends the stream and only a new Play request rejoins it', async () => {
     const { api, kit, calls } = fixture();
     kit.isAuthorized = true;

@@ -92,10 +92,11 @@ internal sealed partial class MainWindow
             if (e.NewSize.Width > 0 && Math.Abs(art.Height - e.NewSize.Width) > .5) art.Height = e.NewSize.Width;
         };
         var state = Caption("Live", Accent);
+        var artist = Txt("", 13, "#cbc6d2");
         var transport = new Border { Width = 34, Height = 34, Background = Ink("#19ffffff"), CornerRadius = new(17) };
         var byline = Txt(title, 16, bold: true);
         var button = Btn("", () => PlayStation(station));
-        button.Content = Col(10, art, Line("*,Auto", Col(3, byline, state), transport));
+        button.Content = Col(10, art, Line("*,Auto", Col(3, byline, Line("Auto,*", state, artist)), transport));
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new(4);
         button.Height = double.NaN;
@@ -103,10 +104,14 @@ internal sealed partial class MainWindow
         {
             bool active = TextOf(current, "stationId") == id;
             bool pause = active && (playing || apple.Loading);
+            var song = active ? apple.RadioSong : null;
+            byline.Text = TextOf(song, "title", title);
+            artist.Text = TextOf(song, "artist");
             state.Text = active ? apple.Loading ? "TUNING IN…" : playing ? "ON AIR" : "PAUSED" : "LIVE";
             byline.Foreground = Ink(active ? Accent : "#f8f4fb");
             transport.Child = Icon(pause ? "pause" : "play", 17, active ? Accent : "#ffffff");
             string hint = (pause ? "Pause " : "Play ") + title;
+            if (song != null) hint += $" · {byline.Text} · {artist.Text}";
             AutomationProperties.SetName(button, hint);
             ToolTip.SetTip(button, hint);
         });

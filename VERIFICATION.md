@@ -125,6 +125,17 @@ each pause. Checking the output caught a case where pausing the media
 element briefly changed the controls while the broadcast kept playing.
 Girlie now stops the live stream through MusicKit when you pause radio.
 
+On two live stations, Girlie received timed song metadata, matched the
+song against the subscription catalog and read its favorite status.
+Switching stations and pausing cleared the previous song. Rejoining
+restored the current song. These radio checks made no account changes.
+
+An isolated desktop test with a simulated Apple account saved a radio
+song using the player heart, checked it in Girlie favorites and toggled
+it with **Ctrl+L** in the mini player. Adapter tests cover multiple
+editions, missing or ambiguous IDs and a late catalog response after a
+song change, station switch or stop.
+
 At 980 × 698 and 1440 × 804, check the expanded and collapsed navigation,
 search, Discover, Radio, Downloads and the mini player. An isolated font
 check resolved English, French and Thai to the bundled Google Sans and

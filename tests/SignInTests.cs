@@ -37,6 +37,7 @@ internal static class SignInTests
         public readonly List<bool> Modes = [];
         public bool Authorized, Dialog, Playing, Visible;
         public int StationStops;
+        public JsonObject? RadioSong;
         public bool VideoLoaded, VideoPlaying;
         public double VideoPosition, VideoLevel;
         public int Starts, SignIns;
@@ -119,6 +120,7 @@ internal static class SignInTests
                     ["serial"] = (int)args[0]!,
                     ["authorized"] = Authorized,
                     ["catalogId"] = VideoLoaded ? "456" : Playing ? "123" : "",
+                    ["radioSong"] = Playing ? RadioSong?.DeepClone() : null,
                     ["video"] = VideoLoaded ? new JsonObject
                     {
                         ["playing"] = VideoPlaying, ["protectedAudio"] = Authorized,
@@ -227,12 +229,26 @@ internal static class SignInTests
         await player.Pause();
         var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         player.Changed += () => { if (player.Playing && player.IsStation) live.TrySetResult(); };
+        page.RadioSong = new() { ["id"] = "321", ["title"] = "Opening", ["artist"] = "First artist" };
         await player.PlayStation(new() { ["id"] = "ra.123", ["title"] = "Station" });
         await live.Task.WaitAsync(timeout);
         Check(!page.Interactive && player.Duration == 0 && player.Track["id"] == null &&
             (string?)player.Track["title"] == "Station", "radio remains live across a song update");
+        var first = player.RadioSong!;
+        Check(FavoriteSongs.Eligible(first) && !FavoriteSongs.Eligible(player.Track),
+            "the song alone can be saved to favorites");
+        live = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.RadioSong = new() { ["title"] = "Interlude", ["artist"] = "Radio host" };
+        await live.Task.WaitAsync(timeout);
+        Check((string?)player.RadioSong?["title"] == "Interlude" && !FavoriteSongs.Eligible(player.RadioSong!) &&
+            (string?)first["id"] == "321", "an unidentified segment cannot reuse the previous heart");
+        live = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.RadioSong = new() { ["id"] = "654", ["title"] = "Next", ["artist"] = "Second artist" };
+        await live.Task.WaitAsync(timeout);
+        Check((string?)player.RadioSong?["id"] == "654" && player.Duration == 0 && player.Position == 0,
+            "a new song updates without changing the live timeline");
         await player.Pause();
-        Check(!player.Playing && player.IsStation && !page.Playing && page.StationStops == 1,
+        Check(!player.Playing && player.IsStation && !page.Playing && page.StationStops == 1 && player.RadioSong == null,
             "radio pause stops the live stream and keeps the station selected");
         live = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await player.Toggle();
@@ -240,9 +256,10 @@ internal static class SignInTests
         Check((string?)player.Track["stationId"] == "ra.123" && player.Duration == 0,
             "resuming retunes the same station");
         live = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.RadioSong = null;
         await player.PlayStation(new() { ["id"] = "ra.456", ["title"] = "Another station" });
         await live.Task.WaitAsync(timeout);
-        Check((string?)player.Track["stationId"] == "ra.456" && !page.Interactive,
+        Check((string?)player.Track["stationId"] == "ra.456" && !page.Interactive && player.RadioSong == null,
             "switch live stations without opening a window");
         await player.Stop();
         Check(!player.IsStation && !page.Playing && page.StationStops == 2, "radio stop");

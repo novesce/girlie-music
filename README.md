@@ -13,7 +13,7 @@ while you use the desktop app.
 | --- | --- |
 | Find a song or open an Apple Music link | **Ctrl+K** searches the catalog and accepts links. |
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
-| Listen to a live station | Open **Radio** with **Ctrl+6** and select a station. |
+| Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
@@ -95,11 +95,18 @@ stations available in your subscription region. Changing the chart
 country leaves that lineup alone. Choose **Refresh** to reload it.
 
 The station tile changes from **Tuning in…** to **On air** when playback
-starts. Click the station again or press **Space** to pause. This stops
-the stream and keeps the station selected. Press **Play** to rejoin the
-live broadcast, or choose a different station to change channels. The
-player keeps the station name on screen as songs change. Seeking and
-track skipping are unavailable during live radio.
+starts. When the station identifies a song, the tile shows its title
+and artist. The player also shows the cover and station name.
+
+Click the **heart** in the full or mini player, or press **Ctrl+L**, to
+save the song to [Girlie favorites](#girlie-favorites) on Apple Music.
+The heart appears when Girlie can match the broadcast to a single song
+in your regional catalog. During interviews or other segments without a
+match, you can keep listening but there may be no heart.
+
+Click the station again or press **Space** to pause. This stops the
+stream and keeps the station selected. Press **Play** to rejoin the
+live broadcast, or choose another station to change channels.
 
 ### Girlie favorites
 

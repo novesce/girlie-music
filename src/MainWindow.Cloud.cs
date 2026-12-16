@@ -98,8 +98,9 @@ internal sealed partial class MainWindow
             if (!IsCloudPage || source != Collection) return;
             libraryFilter = filter.Text?.Trim() ?? "";
             var items = Songs();
+            var unit = items.Count == 1 ? kind.TrimEnd('s') : kind;
             count.Text = ShowRelated ? $"{items.Count} starred" : libraryFilter != "" ?
-                $"{items.Count} of {total}" : $"{items.Count} {kind}" + (source.NextOffset.HasValue ? " loaded" : "");
+                $"{items.Count} of {total}" : $"{items.Count} {unit}" + (source.NextOffset.HasValue ? " loaded" : "");
             playAll.IsEnabled = items.Any(s => TextOf(s, "id") != "");
             list.Child = kind != "songs" ? CollectionTiles(items) : items.Count > 0 ? TrackList(items) :
                 Empty("No matches", "Try a different title, artist or album.", "Clear filter", filter.Clear);

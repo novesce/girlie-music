@@ -19,17 +19,19 @@ internal sealed partial class MainWindow
 
     private void AudioDetails()
     {
-        if (TextOf(current, "title") == "") { Toast("Choose a track or station first."); return; }
+        var song = nowPlaying;
+        if (TextOf(song, "title") == "") { Toast("Choose a track or station first."); return; }
         var rows = Col(12, Line("*,Auto", DisplayText("audio details", 28), Btn("", CloseDialog, "close", hint: "Close")),
-            Line("Auto,*", Cover(TextOf(current, "artwork"), 60), Col(4, Txt(TextOf(current, "title"), 16, bold: true),
-                Txt(TextOf(current, "artist"), 14, "#c1bbc9"))));
+            Line("Auto,*", Cover(TextOf(song, "artwork"), 60), Col(4, Txt(TextOf(song, "title"), 16, bold: true),
+                Txt(TextOf(song, "artist"), 14, "#c1bbc9"))));
         void Detail(string label, string value)
         {
             if (value.Length != 0) rows.Children.Add(Line("120,*", Txt(label, 14, "#bcb8c2"), Txt(value, 14, Accent)));
         }
         Detail("Source", lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
             apple.Preview ? "Apple Music preview" : "Apple Music");
-        Detail("Album", TextOf(current, "album"));
+        if (isStation && apple.RadioSong != null) Detail("Station", TextOf(current, "title"));
+        Detail("Album", TextOf(song, "album"));
         if (spatial.Selected != "") Detail("Stereo effect", Path.GetFileNameWithoutExtension(spatial.Selected));
         if (duration > 0) Detail("Duration", TimeText(duration));
         if (isLocal)

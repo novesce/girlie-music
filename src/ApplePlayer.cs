@@ -59,6 +59,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
     public string AccountStatus { get; private set; } = "unknown";
     public string SessionError { get; private set; } = "";
     public JsonObject Track { get; private set; } = new();
+    // Track remains the live station for transport and queue operations.
+    // Replace the song as a unit so an in-flight favorite keeps its target.
+    public JsonObject? RadioSong { get; private set; }
     public bool IsStation => Track["stationId"] != null;
     public bool IsVideo => Text(Track["kind"]) == "music-video";
     public int VideoWidth { get; private set; }
@@ -93,13 +96,14 @@ internal sealed class ApplePlayer : IAsyncDisposable
 
     // Polling the browser must not re-render the deck, publish presence or
     // notify desktop media controls when the user has paused the player.
-    private readonly record struct Snapshot(JsonObject Track, double Position, double Duration, bool Playing,
+    private readonly record struct Snapshot(JsonObject Track, JsonObject? RadioSong, double Position, double Duration, bool Playing,
         bool Preview, bool Protected, bool Loading, bool Checking, bool Authorized, bool SigningIn,
         string AccountStatus, string SessionError, int VideoWidth, int VideoHeight);
     private Snapshot previous;
     private void Publish()
     {
-        var next = new Snapshot(Track, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
+        if (!Playing || !IsStation || !Authorized) RadioSong = null;
+        var next = new Snapshot(Track, RadioSong, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
             Checking, Authorized, SigningIn, AccountStatus, SessionError, VideoWidth, VideoHeight);
         if (next == previous || lifetime.IsCancellationRequested) return;
         previous = next;
@@ -123,6 +127,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (!active || lifetime.IsCancellationRequested) return;
         document++;
         attached = checkedSession = Playing = Preview = ProtectedAudio = false;
+        RadioSong = null;
         VideoWidth = VideoHeight = 0;
         AccountStatus = "unknown";
         lastRead = Now;
@@ -551,10 +556,11 @@ internal sealed class ApplePlayer : IAsyncDisposable
             media["ended"] = false;
         }
         if (resumeAfterLogin) { Publish(); return; }
-        await ApplyMedia(media, Text(status["catalogId"]));
+        var song = IsStation && (int?)status["serial"] == selection ? status["radioSong"] as JsonObject : null;
+        await ApplyMedia(media, Text(status["catalogId"]), song);
     }
 
-    private async Task ApplyMedia(JsonObject media, string catalogId)
+    private async Task ApplyMedia(JsonObject media, string catalogId, JsonObject? radioSong)
     {
         if (Track.Count == 0 && !Playing && (bool?)media["playing"] != true)
         {
@@ -567,6 +573,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         // durations, titles and end events never advance the desktop queue.
         if (IsStation)
         {
+            if (!JsonNode.DeepEquals(RadioSong, radioSong)) RadioSong = radioSong;
             Publish();
             if ((bool?)media["blocked"] == true) Issue?.Invoke("Press Play again to continue.");
             return;

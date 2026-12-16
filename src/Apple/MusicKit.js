@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Keep queue operations on the same MusicKit instance. Only report playback status.
+// Keep queue operations and live metadata on the same MusicKit instance.
 (() => {
     if (location.origin !== 'https://music.apple.com' || (typeof window !== 'undefined' && window.top !== window)) return false;
     if (globalThis.girlieKit) return true;
@@ -57,6 +57,7 @@
                     if (m.isPlaying) await interrupt(m);
                     if (serial !== last) continue;
                     live = !!queue.station;
+                    if (live) watchRadio(m, queue.station, serial);
                     await m.setQueue(queue);
                     if (serial !== last) continue;
                     if (!previews && !m.isAuthorized) {
@@ -99,8 +100,60 @@
     const seconds = n => Number.isFinite(n) && n >= 0 ? n : 0;
     const duration = (m, video) => seconds(m.currentPlaybackDuration) || seconds(video.duration);
     const text = s => typeof s === 'string' ? s.trim().slice(0, 512) : '';
-    const artwork = url => /^https:\/\/([a-z0-9-]+[.])+mzstatic[.]com\//.test(text(url))
-        ? text(url).split(/[?#]/, 1)[0].replaceAll('{w}', '320').replaceAll('{h}', '180') : '';
+    const artwork = (url, height = '180') => /^https:\/\/([a-z0-9-]+[.])+mzstatic[.]com\//.test(text(url))
+        ? text(url).split(/[?#]/, 1)[0].replaceAll('{w}', '320').replaceAll('{h}', height) : '';
+
+    // The queue item identifies the station. The broadcast supplies song
+    // information in timed events, including different IDs for some regions.
+    let radio = null;
+    function unwatchRadio() {
+        const previous = radio;
+        radio = null;
+        try { previous?.m.removeEventListener?.('timedMetadataDidChange', previous.receive); }
+        catch { /* Superseded listeners already fail the session check. */ }
+    }
+    function watchRadio(m, id, serial) {
+        const current = () => radio === session && last === serial && m === instance() &&
+            m.isAuthorized && storefront === m.storefrontId && m.nowPlayingItem?.id === id;
+        const session = radio = {m, current, receive, song: null};
+        function receive(event) {
+            if (!current()) return;
+            session.song = null;
+            const title = text(event?.title), artist = text(event?.performer);
+            if (!title || !artist) return;
+            const link = Array.isArray(event.links) && event.links.find(l =>
+                l?.description === 'artworkURL_390x' || l?.description === 'artworkURL_640x');
+            const song = session.song = {title, artist, album: text(event.album), artwork: artwork(link?.url, '320')};
+            const ids = [...new Set(Object.values(event.storefrontAdamIds ?? {})
+                .filter(v => typeof v === 'string' && /^[1-9][0-9]{0,19}$/.test(v)))];
+            if (!ids.length || ids.length > 50) return;
+            identifyRadioSong(m, ids, song).then(match => {
+                // A delayed lookup must never put the previous song's heart
+                // on the new title or follow the listener to another station.
+                if (match && current() && session.song === song) session.song = match;
+            }).catch(() => {}); // Keep the broadcast text if the catalog is unavailable.
+        }
+        try { m.addEventListener?.('timedMetadataDidChange', receive); }
+        catch { radio = null; } // A station can still play without song metadata.
+    }
+    async function identifyRadioSong(m, ids, song) {
+        const reply = await m.api.music('/v1/catalog/' + storefront + '/songs', {ids: ids.join(',')});
+        if (reply?.data?.errors?.length || !Array.isArray(reply?.data?.data)) return;
+        const candidates = reply.data.data.filter(row => row?.type === 'songs' && ids.includes(row.id));
+        // When two editions are both available, prefer the broadcast cover,
+        // then the album name. Never pick the first search result by title.
+        const cover = url => url.slice(0, url.lastIndexOf('/'));
+        const covers = song.artwork ? candidates.filter(row =>
+            cover(artwork(row.attributes?.artwork?.url, '320')) === cover(song.artwork)) : [];
+        let matches = covers.length ? covers : candidates;
+        if (matches.length > 1 && song.album)
+            matches = matches.filter(row => text(row.attributes?.albumName) === song.album);
+        if (matches.length !== 1) return;
+        const {id, attributes: a} = matches[0];
+        return {...song, id, url: location.origin + '/song/' + id,
+            album: song.album || text(a?.albumName), artwork: song.artwork || artwork(a?.artwork?.url, '320'),
+            duration: seconds(a?.durationInMillis) / 1000};
+    }
     const pixels = n => Number.isSafeInteger(n) && n > 0 && n <= 65535 ? n : 0;
     function videoStatus(m, video) {
         const a = m.nowPlayingItem.attributes;
@@ -120,13 +173,14 @@
             const m = instance();
             if (!m || typeof m.isAuthorized !== 'boolean' || typeof m.setQueue !== 'function')
                 return null;
-            if (!m.isAuthorized) storefront = '';
+            if (!m.isAuthorized) { storefront = ''; unwatchRadio(); }
             if ((id || stationId || videoId !== '') && serial !== last) {
                 const numeric = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value);
                 const song = stationId === '' && videoId === '' && numeric(id);
                 const station = id === '' && videoId === '' && typeof stationId === 'string' && /^ra\.[1-9][0-9]{0,19}$/.test(stationId);
                 const movie = id === '' && stationId === '' && numeric(videoId);
                 last = serial;
+                unwatchRadio();
                 watch(null);
                 selectedVideo = movie ? videoId : '';
                 videoLevel = movie && Number.isFinite(volume) ? Math.max(0, Math.min(volume, 1)) : null;
@@ -144,6 +198,8 @@
             // Use only a numeric catalog ID to match the original selection.
             const catalogId = catalog(m.nowPlayingItem);
             const status = {authorized: m.isAuthorized, phase, serial: last, storefront, catalogId};
+            if (serial === last && phase === 'started' && radio?.song && radio.current())
+                status.radioSong = radio.song;
             // Gecko can report Infinity on the media element for an on-demand
             // encrypted stream. Use the current player timeline, never the
             // advertised catalog length, which could conceal a preview.
@@ -163,6 +219,7 @@
             return status;
         },
         async stopStation() {
+            unwatchRadio();
             const m = instance();
             if (!live || !m) return false;
             try {
@@ -191,6 +248,7 @@
         },
         cancel() {
             pending = null;
+            unwatchRadio();
             watch(null);
             last = -1;
             phase = 'idle';

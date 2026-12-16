@@ -79,8 +79,9 @@ internal sealed partial class MainWindow
             case "down": SetVolume(volume - 0.05); break;
             case "mute": SetVolume(volume > 0 ? 0 : lastVolume); break;
             case "heart":
-                if (!isVideo && !isStation) ToggleFavorite(current);
-                else Toast("Choose a catalog song first.");
+                if (isStation && !FavoriteSongs.Eligible(nowPlaying))
+                    Toast("Wait for Apple Music to identify a song on this station.");
+                else ToggleFavorite(nowPlaying);
                 break;
             case "queue": Navigate("Queue"); break;
             case "add": EditPlaylist(false); break;
