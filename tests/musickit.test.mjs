@@ -60,6 +60,126 @@ test('guest playback needs explicit preview permission', async () => {
     assert.deepEqual(calls, ['queue 12', 'play']);
 });
 
+async function playingCatalog(upcoming = []) {
+    const player = fixture();
+    const { api, kit, calls } = player;
+    const track = id => ({ type: 'song', id });
+    kit.isAuthorized = true;
+    api.read(1, '11', false);
+    await setImmediate();
+    calls.length = 0;
+    kit.isPlaying = true;
+    kit.queue = { items: ['10', '11', ...upcoming].map(track), position: 1 };
+    kit.nowPlayingItem = kit.queue.items[kit.queue.position];
+    const setQueue = kit.setQueue.bind(kit);
+    kit.setQueue = async queue => {
+        await setQueue(queue);
+        if (queue.song) {
+            kit.nowPlayingItem = track(queue.song);
+            kit.queue = { items: [kit.nowPlayingItem], position: 0 };
+        }
+    };
+    kit.playNext = async request => {
+        assert.deepEqual(Object.keys(request), ['song']);
+        calls.push('insert ' + request.song);
+        kit.queue.items.splice(kit.queue.position + 1, 0, track(request.song));
+    };
+    kit.skipToNextItem = async () => {
+        kit.nowPlayingItem = kit.queue.items[++kit.queue.position];
+        calls.push('skip ' + kit.nowPlayingItem.id);
+    };
+    return player;
+}
+
+test('switch catalog songs without interrupting a matching queue or an insertion at its end', async () => {
+    for (const adjacent of [true, false]) {
+        const { api, kit, calls } = await playingCatalog(adjacent ? ['22', '33'] : []);
+        api.read(2, '22', false);
+        await setImmediate();
+        const result = api.read(2, '22', false);
+        assert.equal(result.phase, 'started');
+        assert.equal(result.catalogId, '22');
+        assert.equal(kit.isPlaying, true);
+        assert.deepEqual(calls, adjacent ? ['skip 22'] : ['insert 22', 'skip 22']);
+    }
+});
+
+test('an unrelated next song or a failed queue operation falls back to the requested song', async () => {
+    for (const mode of ['occupied', 'rejected', 'mismatch', 'skip failed']) {
+        const { api, kit, calls } = await playingCatalog(mode === 'occupied' ? ['33', '22'] : []);
+        if (mode === 'rejected' || mode === 'mismatch') kit.playNext = async ({ song }) => {
+            calls.push('insert ' + song);
+            if (mode === 'rejected') throw new Error('unsupported');
+            kit.queue.items.push({ type: 'song', id: '33' });
+        };
+        if (mode === 'skip failed') kit.skipToNextItem = async () => { throw new Error('unsupported'); };
+        api.read(2, '22', false);
+        await setImmediate();
+        assert.equal(api.read(2, '22', false).phase, 'started', mode);
+        assert.equal(kit.nowPlayingItem.id, '22', mode);
+        const fallback = ['pause', 'queue 22', 'play'];
+        assert.deepEqual(calls, mode === 'occupied' ? fallback : ['insert 22', ...fallback], mode);
+    }
+});
+
+test('recheck the selected media after a skip or a natural advance during insertion', async () => {
+    for (const mode of ['preview', 'video']) {
+        const { api, kit, calls } = await playingCatalog();
+        if (mode === 'preview') kit.skipToNextItem = async () => {
+            kit.nowPlayingItem = kit.queue.items[++kit.queue.position];
+            kit.previewOnly = true;
+            kit.isPlaying = false;
+        };
+        else kit.playNext = async () => { kit.nowPlayingItem = { id: '22', type: 'musicVideo' }; };
+        api.read(2, '22', false);
+        await setImmediate();
+        assert.deepEqual(calls, mode === 'preview' ? ['insert 22', 'queue 22', 'play'] : ['pause', 'queue 22', 'play']);
+    }
+});
+
+test('previews, radio and videos cannot use the uninterrupted catalog song switch', async () => {
+    for (const mode of ['previewOnly', 'preview item', 'guest', 'from video', 'to video', 'to radio', 'from radio']) {
+        const { api, kit, calls } = await playingCatalog(['22']);
+        if (mode === 'from radio') {
+            api.read(2, '', false, 'ra.11');
+            await setImmediate();
+            calls.length = 0;
+            // A station may expose a numeric song ID for the current segment.
+            api.read(3, '22', false);
+            await setImmediate();
+            assert.deepEqual(calls, ['stop', 'queue 22', 'play']);
+            continue;
+        }
+        if (mode === 'previewOnly') kit.previewOnly = true;
+        if (mode === 'preview item') kit.nowPlayingItem.isPreview = true;
+        if (mode === 'guest') kit.isAuthorized = false;
+        if (mode === 'from video') kit.nowPlayingItem.type = 'musicVideo';
+        if (mode === 'to video') api.read(2, '', false, '', '22');
+        else if (mode === 'to radio') api.read(2, '', false, 'ra.22');
+        else api.read(2, '22', mode === 'guest');
+        await setImmediate();
+        const expected = mode === 'to video' ? 'video 22' : mode === 'to radio' ? 'station ra.22' : 'queue 22';
+        assert.deepEqual(calls, ['pause', expected, 'play'], mode);
+    }
+});
+
+test('a delayed playNext cannot skip to a superseded song, even after several quick selections', async () => {
+    const { api, kit, calls } = await playingCatalog();
+    const inserted = Promise.withResolvers();
+    const insert = kit.playNext;
+    kit.playNext = async request => { await insert(request); await inserted.promise; };
+    api.read(2, '22', false);
+    await setImmediate();
+    assert.deepEqual(calls, ['insert 22']);
+    api.read(3, '33', false);
+    api.read(4, '44', false);
+    inserted.resolve();
+    await setImmediate();
+    assert.equal(api.read(4, '44', false).phase, 'started');
+    assert.equal(kit.nowPlayingItem.id, '44');
+    assert.deepEqual(calls, ['insert 22', 'pause', 'queue 44', 'play']);
+});
+
 test('music videos require sign-in, a single catalog ID and the subscription storefront', async () => {
     const { api, kit, calls } = fixture();
     let serial = 0;

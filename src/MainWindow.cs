@@ -99,7 +99,7 @@ internal sealed partial class MainWindow : Window
             if (!apple.IsStation) Navigate("Apple Music");
             Toast("Sign in to Apple Music to continue listening.");
         };
-        apple.Finished += () => { if (!isLocal) Advance(false, true); };
+        apple.Finished += () => { if (!isLocal && !isAndroid) Advance(false, true); };
         apple.LibraryResult += ReceiveCollection;
         pulse.Tick += (_, _) =>
         {
@@ -112,7 +112,8 @@ internal sealed partial class MainWindow : Window
                 Toast("The audio transfer stopped early. Check the connection and try again.");
                 UpdatePlayback();
             }
-            else if (isLocal) UpdatePlayback();
+            else if (isLocal || isAndroid && playing) UpdatePlayback();
+            PollAndroid(now);
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
@@ -297,6 +298,12 @@ internal sealed partial class MainWindow : Window
         {
             switching?.Cancel();
             if (!openingSource) ReleaseLocal();
+        }
+        if (isAndroid && apple.Playing && !wasApplePlaying && switching == null)
+        {
+            // A play request made in the interactive Apple window also
+            // hands off from Android. If it fails, don't mix both players.
+            SwitchOutput(_ => Task.CompletedTask);
         }
         wasApplePlaying = apple.Playing;
         if (authorized != apple.Authorized)

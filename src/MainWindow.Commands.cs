@@ -60,6 +60,12 @@ internal sealed partial class MainWindow
 
     private void Command(string id)
     {
+        if (isAndroid && id is "up" or "down" or "mute") { AndroidVolume(); return; }
+        if (isAndroid && id is "forward" or "rewind" or "shuffle" or "repeat" or "heart")
+        {
+            Toast("Use Open app in Downloads → Apple Music for this Android control.");
+            return;
+        }
         switch (id)
         {
             case "find":

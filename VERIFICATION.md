@@ -53,6 +53,22 @@ Apple player adapters with simulated page and MusicKit responses.
   compare decoded PCM hashes for 16-bit WAV and 24-bit ALAC, check AAC
   conversion and verify that an existing FLAC stays byte-identical.
 
+## Song switching
+
+The JavaScript tests simulate an adjacent match, insertion at the end of
+a queue, a different upcoming item, a rejected insert or skip, a changed
+media type, preview-only playback, radio and a newer selection arriving
+while an insert is pending. The tests verify the selected ID and whether
+the player needed to pause or replace its queue.
+
+With a warm, authorized in-memory `IMusicSurface`, we timed 11 requests
+per condition from `ApplePlayer.PlayTrack` to the matching playing state.
+The median recognition time with a simulated 150 ms readiness delay fell
+from 301 to 181 ms. At 350 ms it fell from 601 to 361 ms. An immediately
+ready player stayed at 0.2 ms. Girlie polls more frequently during the
+first 1.5 seconds of an authorized start and near the end of a song.
+These measurements exclude the network, actual playback and rendering.
+
 ## Android integration
 
 The managed suite uses temporary files and simulated tool output for
@@ -84,6 +100,23 @@ levels within 0.1 dB. This describes the signal at that point in the
 audio path. It does not establish equal perceived loudness on different
 tracks, the subscription codec, or offline playback. The volume dialog
 was also tested against a simulated ADB service at 1060 × 700.
+
+### Media sessions and handoff
+
+Session tests cover the Apple media-button owner, Google Search’s idle
+session, conflicting players, inactive entries, missing metadata,
+malformed reports and elapsed-time extrapolation. A private Xvfb and
+D-Bus session used a simulated ADB service and silent audio output to
+check the main player, MPRIS, play/pause, previous, next, stop, a second
+click on a download and a song started externally in Android. A local
+FLAC file stayed unopened while the pause response was delayed by
+300 ms and when Android refused to pause. Once desktop playback started,
+desktop Pause and Play sent no Android commands.
+
+Android supplies a comma-separated description. Titles or artist names
+containing a comma followed by a space can be split incorrectly.
+The session checks cannot verify subscription entitlements or the codec
+of the downloaded track.
 
 ### Download list and shared music
 

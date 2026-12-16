@@ -142,6 +142,12 @@ album links with a song ID in `?i=`, play directly and keep your queue.
 Album, artist and playlist links open in Girlie. For a song with a known
 album, **Song options → View album** opens its track list.
 
+When you switch songs, Girlie checks the current MusicKit queue. If Apple
+can put the requested catalog song next, Girlie skips to it and verifies
+the song ID. If the queue does not match, it loads the requested song
+through the regular player. Radio, video and previews keep their own
+playback paths. Streaming delays still depend on Apple and the connection.
+
 Normal playback and media keys stay in Girlie. **Library → Account**,
 **Open in Apple Music** and links that require Apple’s own interface open
 a visible Apple window. Switching to that window stops the current stream.
@@ -238,7 +244,9 @@ images does not carry over account data or downloads.
    **Sign In**, the session did not complete.
 2. In Girlie, choose **… → Open in Apple Music for Android** on a
    catalog song. The controls on **Downloads → Apple Music** send previous,
-   play/pause and next when Apple Music is the only media session.
+   play/pause and next when Apple Music owns Android’s media controls.
+   Girlie ignores empty Google Search sessions and avoids sending keys
+   if another player could receive them.
    If songs sound quieter than other desktop apps, click the **speaker**
    beside those controls. Use **Quieter** or **Louder** while music
    plays with Apple Music in the foreground in Android. The buttons
@@ -253,7 +261,24 @@ images does not carry over account data or downloads.
    Check **Library → Downloaded → Songs** in Android.
 5. Choose **Preferences → Android player → Run hidden** and confirm the
    restart. Open **Downloads → Apple Music** in Girlie and click a song
-   to play it. Use the controls above the list to change tracks or pause.
+   to play it. Click that row again to pause or resume.
+
+### Switch between Android and desktop playback
+
+The main player and mini player show **Apple Music · Android**, the song
+title, artist and elapsed time when the Android session is active. Use
+Play, Pause, Next and Previous there or with your desktop media keys.
+Click the speaker to change Android’s media volume. The Android interface
+does not expose reliable duration or seeking through this connection.
+Use **Open app** for those controls, shuffle and repeat.
+
+Choosing a desktop song, a video, a station or a local file first asks
+Android to pause. If Girlie cannot confirm that an active Android player
+paused, it holds the new song and shows a message. Selecting an Android
+download stops the desktop output. Starting music inside the Android
+window also switches the main controls over on the next session check.
+The player checks only Girlie’s emulator. Browsing the download list
+does not start music.
 
 ### Manage the background player
 

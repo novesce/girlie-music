@@ -282,18 +282,12 @@ internal static partial class AndroidPlayer
             throw new IOException("Android couldn’t open Apple Music. Check the installed app.");
     }
 
-    internal static bool MusicOnly(string sessions)
-    {
-        var lines = sessions.Replace("\r", "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        return lines is ["Sessions:", var row] && row.EndsWith(", package=" + Package, StringComparison.Ordinal);
-    }
-
     internal static async Task ControlAsync(string key, CancellationToken token)
     {
         if (key is not ("play-pause" or "previous" or "next" or "play" or "pause" or "stop"))
             throw new ArgumentException("Invalid playback control.");
         var serial = await Running(token);
-        if (serial == null || !MusicOnly(await Query(token, "-s", serial, "shell", "cmd", "media_session", "list-sessions")))
+        if (serial == null || !await CanControlAsync(serial, token) || !await Owns(serial, token))
             throw new IOException("Start a song in Apple Music on Android first.");
         await RunAdb(token, true, "-s", serial, "shell", "cmd", "media_session", "dispatch", key);
     }
@@ -311,7 +305,7 @@ internal static partial class AndroidPlayer
     {
         if (step is < -1 or > 1) throw new ArgumentOutOfRangeException(nameof(step));
         var serial = await Running(token);
-        if (serial == null || !MusicOnly(await Query(token, "-s", serial, "shell", "cmd", "media_session", "list-sessions")))
+        if (serial == null || !await CanControlAsync(serial, token) || !await Owns(serial, token))
             throw new IOException("Open Apple Music in Android first.");
         // STREAM_MUSIC belongs to the dedicated guest. Never write a saved level
         // at startup or apply a change to Linux or the listening device.

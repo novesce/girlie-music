@@ -28,13 +28,18 @@ internal sealed partial class MainWindow
         {
             if (value.Length != 0) rows.Children.Add(Line("120,*", Txt(label, 14, "#bcb8c2"), Txt(value, 14, Accent)));
         }
-        Detail("Source", lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
+        Detail("Source", isAndroid ? "Apple Music for Android" : lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
             apple.Preview ? "Apple Music preview" : "Apple Music");
         if (isStation && apple.RadioSong != null) Detail("Station", TextOf(current, "title"));
         Detail("Album", TextOf(song, "album"));
-        if (spatial.Selected != "") Detail("Stereo effect", Path.GetFileNameWithoutExtension(spatial.Selected));
+        if (!isAndroid && spatial.Selected != "") Detail("Stereo effect", Path.GetFileNameWithoutExtension(spatial.Selected));
         if (duration > 0) Detail("Duration", TimeText(duration));
-        if (isLocal)
+        if (isAndroid)
+        {
+            rows.Children.Add(PageNote("Android reports the track and elapsed time. Check the Apple Music app for audio quality and download settings."));
+            rows.Children.Add(Btn("Android volume", () => { CloseDialog(); AndroidVolume(); }, "volume"));
+        }
+        else if (isLocal)
         {
             Detail("Format", SourceLabel());
             int channels = local.Format.Channels;

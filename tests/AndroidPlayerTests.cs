@@ -43,8 +43,6 @@ internal static class AndroidPlayerTests
         Check(Environment.GetEnvironmentVariable("PULSE_LATENCY_MSEC") == desktopLatency &&
             emulator.ArgumentList.Contains("-gpu") && emulator.ArgumentList.Contains(AndroidPlayer.Profile) &&
             !emulator.ArgumentList.Contains("-wipe-data"), "preserve desktop and guest data");
-        const string session = "Sessions:\n  tag=androidx.media3.session.id.com.apple.android.music, package=com.apple.android.music\n";
-        Check(AndroidPlayer.MusicOnly(session), "single Apple Music session");
         Check(AndroidPlayer.ParseVolume("[V] Connecting to AudioService\r\n[V] volume is 5 in range [0..15]\r\n") == (5, 15)
             && AndroidPlayer.ParseVolume("volume is 0 in range [0..15]") == (0, 15)
             && AndroidPlayer.ParseVolume("volume is 15 in range [0..15]") == (15, 15), "guest media volume");
@@ -53,8 +51,5 @@ internal static class AndroidPlayerTests
             try { AndroidPlayer.ParseVolume(bad); throw new Exception("Invalid Android volume accepted."); }
             catch (IOException) { }
         }
-        Check(!AndroidPlayer.MusicOnly(session + "tag=game, package=com.example.game") &&
-            !AndroidPlayer.MusicOnly("Sessions:\n") && !AndroidPlayer.MusicOnly(session.Trim() + ".other"),
-            "never control another session");
     }
 }

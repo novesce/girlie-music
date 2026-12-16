@@ -426,7 +426,11 @@ internal sealed class ApplePlayer : IAsyncDisposable
                         catch (Exception) { attached = false; }
                     }
                 }
+                // React promptly at a song boundary. Keep idle and normal
+                // playback inexpensive, including long network stalls.
                 var delay = !active ? Timeout.Infinite :
+                    pending && Authorized && Now < playBy - 28500 ? 60 :
+                    Playing && !IsStation && Duration > 0 && Duration - Position is >= 0 and < 1.2 ? 80 :
                     Checking || pending || requestedLogin || fetching ? 300 : Playing || SigningIn ? 500 : 1500;
                 await wake.WaitAsync(delay, token);
             }

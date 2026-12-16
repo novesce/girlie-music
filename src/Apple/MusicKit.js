@@ -28,6 +28,38 @@
     function interrupt(m) {
         return live && typeof m.stop === 'function' ? m.stop() : m.pause();
     }
+    // While the current track is audible let MusicKit prepare the requested
+    // successor. Never skip blindly, or append a guessed song for autoplay.
+    async function switchSong(m, id, serial) {
+        if (!id || live || !m.isAuthorized || m.previewOnly || !m.isPlaying ||
+            typeof m.skipToNextItem !== 'function') return false;
+        const current = m.nowPlayingItem;
+        const from = catalog(current);
+        if (!from || from === id || current.isPreview ||
+            (current.type && !['song', 'songs'].includes(current.type))) return false;
+        const queue = m.queue;
+        const pos = queue?.position;
+        if (!Number.isInteger(pos) || pos < 0 || pos >= 99 ||
+            catalog(queue.items?.[pos]) !== from) return false;
+        if (queue.items.length === pos + 1 && typeof m.playNext === 'function') {
+            await m.playNext({song: id});
+        }
+        if (serial !== last || m !== instance() || !m.isAuthorized || m.previewOnly) return false;
+        // A short song may have advanced naturally during playNext().
+        if (catalog(m.nowPlayingItem) !== id) {
+            const next = m.queue?.items?.[pos + 1];
+            if (!m.isPlaying || m.queue?.position !== pos || catalog(m.nowPlayingItem) !== from ||
+                catalog(next) !== id || next.isPreview ||
+                (next.type && !['song', 'songs'].includes(next.type))) return false;
+            await m.skipToNextItem();
+        }
+        const selected = m.nowPlayingItem;
+        if (serial !== last || m !== instance() || !m.isAuthorized || m.previewOnly ||
+            catalog(selected) !== id || selected.isPreview ||
+            (selected.type && !['song', 'songs'].includes(selected.type))) return false;
+        if (!m.isPlaying) await m.play();
+        return true;
+    }
     // Serialize queue changes. A newer selection supersedes any outstanding
     // request before it can start playing the wrong song.
     async function pump() {
@@ -54,6 +86,23 @@
                         phase = 'loading';
                     }
                     if (serial !== last) continue;
+                    if (queue.song && m.isAuthorized) {
+                        let switched = false;
+                        try { switched = await switchSong(m, queue.song, serial); }
+                        catch { /* Replace the queue on unsupported players. */ }
+                        if (serial !== last) {
+                            if (m.isPlaying) await interrupt(m);
+                            continue;
+                        }
+                        if (m !== instance() || !m.isAuthorized) {
+                            phase = 'guest';
+                            continue;
+                        }
+                        if (switched) {
+                            phase = 'started';
+                            continue;
+                        }
+                    }
                     if (m.isPlaying) await interrupt(m);
                     if (serial !== last) continue;
                     live = !!queue.station;

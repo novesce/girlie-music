@@ -84,17 +84,16 @@ internal sealed partial class MainWindow
                 RefreshShared();
                 ReloadSources();
             }
+            else if (song == null)
+            {
+                androidSongs = await AndroidPlayer.ReadDownloadsAsync(null, task.Token);
+                Status(androidSongs.Count == 0 ? "No songs marked as downloaded. Check Library → Downloaded in Android." :
+                    "Select a song to play it in Android. Refresh after adding or removing downloads.");
+            }
             else
             {
-                if (song != null && (playing || loading)) Pause();
-                var tracks = await AndroidPlayer.ReadDownloadsAsync(song, task.Token);
-                if (song == null)
-                {
-                    androidSongs = tracks;
-                    Status(tracks.Count == 0 ? "No songs marked as downloaded. Check Library → Downloaded in Android." :
-                        "Select a song to play it in Android. Refresh after adding or removing downloads.");
-                }
-                else Status("Opened in Apple Music. Use the Android playback controls above.");
+                await PlayAndroidDownload(song, task.Token);
+                Status("Sent to Apple Music. Use the main player controls below.");
             }
         }
         catch (OperationCanceledException) { Status(task.IsCancellationRequested ? "Cancelled." : "Android took too long. Try again."); }
@@ -127,7 +126,12 @@ internal sealed partial class MainWindow
     {
         var button = Btn("", () =>
         {
-            if (row.Song != null) { ReadOffline(row.Song); return; }
+            if (row.Song != null)
+            {
+                if (androidNow is { } live && live.Title == row.Title && live.Artist == row.Detail) Toggle();
+                else ReadOffline(row.Song);
+                return;
+            }
             if (row.Path == null || SharedUri(row.Path) is not { } url) return;
             if (isLocal && TextOf(localInfo, "url") == url) { Toggle(); return; }
             PlayLocal(new JsonObject { ["title"] = row.Title, ["artist"] = "Girlie Shared", ["url"] = url, ["kind"] = "shared" });
@@ -135,9 +139,23 @@ internal sealed partial class MainWindow
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         button.Padding = new Thickness(12, 5);
         button.Height = 62;
-        button.Content = Line("Auto,*,Auto", Icon("play", 19, Accent),
-            Col(3, Txt(row.Title, 16, bold: true), Txt(row.Detail, 13, "#bcb8c2")),
-            Txt(row.Song == null ? "Linux" : "Android", 12, Accent));
+        void Display()
+        {
+            var active = row.Song != null && androidNow?.Title == row.Title && androidNow?.Artist == row.Detail;
+            var pause = active && playing;
+            button.Content = Line("Auto,*,Auto", Icon(pause ? "pause" : "play", 19, Accent),
+                Col(3, Txt(row.Title, 16, active ? Accent : "#f8f4fb", true), Txt(row.Detail, 13, "#bcb8c2")),
+                Txt(row.Song == null ? "Linux" : "Android", 12, Accent));
+            var hint = (pause ? "Pause " : "Play ") + row.Title;
+            ToolTip.SetTip(button, hint);
+            Avalonia.Automation.AutomationProperties.SetName(button, hint);
+        }
+        Display();
+        if (row.Song != null)
+        {
+            button.AttachedToVisualTree += (_, _) => { androidChanged += Display; Display(); };
+            button.DetachedFromVisualTree += (_, _) => androidChanged -= Display;
+        }
         if (row.Path == null && !row.Matched) return button;
         var save = Btn(row.Matched ? "Local copy → FLAC" : "Save as FLAC", () =>
         {

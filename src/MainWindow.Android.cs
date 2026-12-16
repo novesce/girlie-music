@@ -27,9 +27,13 @@ internal sealed partial class MainWindow
 
     private Control AndroidDownloads()
     {
+        var toggle = Btn("", () => AndroidControl("play-pause"), "play", hint: "Play or pause in Android");
+        void Update() => toggle.Content = Icon(androidNow?.Playing == true ? "pause" : "play", 18, "#eee8f4");
+        toggle.AttachedToVisualTree += (_, _) => { androidChanged += Update; Update(); };
+        toggle.DetachedFromVisualTree += (_, _) => androidChanged -= Update;
         var actions = Row(4,
             Btn("", () => AndroidControl("previous"), "previous", hint: "Previous in Android"),
-            Btn("", () => AndroidControl("play-pause"), "play", hint: "Play or pause in Android"),
+            toggle,
             Btn("", () => AndroidControl("next"), "next", hint: "Next in Android"),
             Btn("", AndroidVolume, "volume", hint: "Android media volume"));
         return Card(Line("*,Auto,Auto", Col(3, Txt("Apple Music for Android", 16, bold: true),
@@ -80,7 +84,7 @@ internal sealed partial class MainWindow
         try
         {
             await AndroidPlayer.StopAsync(androidLifetime.Token);
-            if (!closing) Toast("Android stopped.");
+            if (!closing) { SetAndroid(null); Toast("Android stopped."); }
         }
         catch (Exception e) { if (!closing) Toast(e.Message); }
     }
@@ -131,11 +135,5 @@ internal sealed partial class MainWindow
             if (!closing) Toast(ex is OperationCanceledException ? "Android took too long to start." : ex.Message);
         }
         finally { openingAndroid = false; }
-    }
-
-    private async void AndroidControl(string key)
-    {
-        try { await AndroidPlayer.ControlAsync(key, androidLifetime.Token); }
-        catch (Exception) { if (!closing) Toast("Open Apple Music in Android and start a song first."); }
     }
 }

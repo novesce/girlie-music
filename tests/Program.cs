@@ -2,6 +2,7 @@ using GirlieMusic;
 AndroidRuntimeFilesTests.Run();
 AndroidPackageTests.Run();
 AndroidPlayerTests.Run();
+AndroidSessionTests.Run();
 AndroidMusicShareTests.Run();
 AndroidSongPageTests.Run();
 LibraryTests.Run();
