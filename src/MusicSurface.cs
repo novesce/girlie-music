@@ -110,9 +110,9 @@ internal sealed class MusicSurface : IMusicSurface
         if (isolated) target["sandbox"] = "Girlie.Transport";
         var response = await connection!.Call("script.evaluate", new
         {
-            target, awaitPromise = false, userActivation = true,
-            expression = "(location.origin === 'https://music.apple.com' && window === window.top) ? JSON.stringify((\n" +
-                         script + "\n)) : null"
+            target, awaitPromise = true, userActivation = true,
+            expression = "(location.origin === 'https://music.apple.com' && window === window.top) ? Promise.resolve((\n" +
+                         script + "\n)).then(value => JSON.stringify(value)) : null"
         });
         if (before != document || !musicPage || disposed || (string?)response["type"] != "success" ||
             (string?)response["result"]?["type"] != "string") return null;

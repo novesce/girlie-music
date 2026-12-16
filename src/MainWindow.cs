@@ -119,7 +119,7 @@ internal sealed partial class MainWindow : Window
         ConfigurePlayer();
         bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
-        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Apple Favorites" : args.Contains("--videos") ? "Videos" : "Discover";
+        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
@@ -212,7 +212,7 @@ internal sealed partial class MainWindow : Window
         if (topic == "library")
         {
             db = data; Sidebar(); UpdateSongButtons();
-            if (page is "Playlist" or "History" or "Favorites" or "Queue") RefreshPage();
+            if (FavoritePage || page is "Playlist" or "History" or "Queue") RefreshPage();
         }
         if (topic == "playTrack")
         {
@@ -309,6 +309,7 @@ internal sealed partial class MainWindow : Window
             {
                 ClearCollections(); Sidebar();
             }
+            UpdateSongButtons();
         }
         if (apple.SessionError != "") login = false;
         AccountUI();
@@ -335,7 +336,7 @@ internal sealed partial class MainWindow : Window
         {
             "Downloads" => DownloadsPage(),
             "Preferences" => PreferencesPage(),
-            "Apple Music" or "Apple Favorites" => CloudPage(),
+            "Apple Music" or "Girlie favorites" => CloudPage(),
             "Radio" => RadioPage(),
             "Videos" => VideosPage(),
             _ => ExplorePage()

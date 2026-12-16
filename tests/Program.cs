@@ -1,5 +1,6 @@
 using GirlieMusic;
 LibraryTests.Run();
+FavoriteSongsTests.Run();
 ImpulseResponseTests.Run();
 PlayerOutputTests.Run();
 ThemeTests.Run();

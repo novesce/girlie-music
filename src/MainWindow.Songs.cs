@@ -22,9 +22,8 @@ internal sealed partial class MainWindow
     {
         var songs = page switch
         {
-            "Apple Music" or "Apple Favorites" => Collection.Songs.Where(x => new[] { "artist", "album", "title" }.Any(k =>
+            "Apple Music" or "Girlie favorites" => (FavoritePage ? CombinedFavorites() : Collection.Songs).Where(x => new[] { "artist", "album", "title" }.Any(k =>
                 TextOf(x, k).Contains(libraryFilter, StringComparison.OrdinalIgnoreCase))).ToList(),
-            "Favorites" => Items(db["favorites"]),
             "History" => Items(db["history"]),
             "Queue" => Items(db["queue"]),
             "Playlist" => Items(Playlist?["tracks"]),
@@ -40,25 +39,10 @@ internal sealed partial class MainWindow
         };
     }
     private List<JsonObject> Playable() => IsCloudPage && appleView.Kind != "songs" ? [] : Songs().Where(s => TextOf(s, "id").Length > 0).ToList();
-    private bool Liked(JsonObject song) => db["favorites"] is JsonArray favs &&
-        favs.Any(x => TextOf(x, "id") == TextOf(song, "id"));
     private void Watch(Control c, Action update)
     {
         c.AttachedToVisualTree += (_, _) => { songChanged += update; update(); };
         c.DetachedFromVisualTree += (_, _) => songChanged -= update;
-    }
-    private Button Heart(JsonObject song)
-    {
-        var b = Btn("", () => Send("star", new { track = song }), "heart", hint: "Favorite");
-        Watch(b, () =>
-        {
-            bool liked = Liked(song);
-            b.Content = Icon("heart", 18, liked ? Accent : "#bcb0c8");
-            var tip = liked ? "Remove from Girlie favorites" : "Add to Girlie favorites";
-            ToolTip.SetTip(b, tip);
-            AutomationProperties.SetName(b, tip + " · " + TextOf(song, "title"));
-        });
-        return b;
     }
     private Button DownloadButton(JsonObject song)
     {
@@ -94,6 +78,16 @@ internal sealed partial class MainWindow
         {
             bool prefer = Flag(prefs, "preferLossless");
             Add(prefer ? "Play from Apple Music" : "Try lossless copy", "play", () => PlayCopy(song, !prefer));
+        }
+        if (FavoriteSongs.Eligible(song))
+        {
+            string id = TextOf(song, "id");
+            if (authorized && LocalHeart(id) && !favoriteFlags.GetValueOrDefault(id))
+                Add("Sync this favorite to Apple Music", "reload", () => Run(SaveFavorite(song, true)));
+            else
+                Add(FavoriteLabel(id), "heart", () => ToggleFavorite(song));
+            if (authorized && LocalHeart(id))
+                Add("Remove only from this device", "close", () => Send("unstarLocal", new { track = song }));
         }
         Add("Play next", "next", () => Send("playNext", new { track = song }));
         Add("Add to queue", "queue", () => Send("enqueue", new { track = song }));
@@ -169,6 +163,16 @@ internal sealed partial class MainWindow
         }
         if (queue || playlist) actions.Children.Add(Btn("", () => Send(queue ? "removeQueued" : "removeFromPlaylist",
             new { position = index, playlist = playlistId, track = song }), "close", hint: "Remove"));
+        if (FavoritePage && LocalHeart(id) && FavoriteSongs.Eligible(song))
+        {
+            var sync = Btn("Sync", () => Run(SaveFavorite(song, true)), "reload", hint: "Sync this song to Apple Music");
+            Watch(sync, () =>
+            {
+                sync.IsVisible = authorized && !favoriteFlags.GetValueOrDefault(id);
+                sync.IsEnabled = !savingFavorites.Contains(id);
+            });
+            actions.Children.Add(sync);
+        }
         actions.Children.Add(Heart(song)); actions.Children.Add(DownloadButton(song)); actions.Children.Add(More(song));
         var art = Cover(TextOf(song, "artwork"), compact ? 34 : 45);
         var album = Txt(Num(song, "plays") > 0 ? $"{Num(song, "plays")} plays" : TextOf(song, "album"), 13, "#b2a8be");
@@ -224,7 +228,7 @@ internal sealed partial class MainWindow
     {
         var songs = Songs();
         if (page == "Discover" && songs.Count > 0) return Discover(songs);
-        var title = page switch { "Favorites" => "Girlie favorites", "Search" => "Results for “" + query + "”", "Playlist" => TextOf(Playlist, "name", "Playlist"), _ => page };
+        var title = page switch { "Search" => "Results for “" + query + "”", "Playlist" => TextOf(Playlist, "name", "Playlist"), _ => page };
         var actions = Row(4);
         void Add(string text, Action action, string glyph = "", bool primary = false) => actions.Children.Add(Btn(text, action, glyph, primary));
         if (page == "Search") Add("Videos", () => Navigate("Videos", searchFor: query), "video");
@@ -238,7 +242,7 @@ internal sealed partial class MainWindow
         {
             if (page == "History") Add("Clear history", () => Confirm("Clear listening history and stats?", "clearHistory"));
             if (page == "Queue") Add("Clear queue", () => Confirm("Clear the queue?", "clearQueue"));
-            if (page is "Search" or "History" or "Favorites" or "Playlist")
+            if (page is "Search" or "History" or "Playlist")
                 Add(new[] { "Original", "Title", "Artist", "Plays" }[sortMode], () => { sortMode = (sortMode + 1) % (page == "History" ? 4 : 3); RefreshPage(); }, "down");
             Add(page == "Queue" ? "Play next" : "Play all", () => { if (page == "Queue") PlayQueued(0); else PlayFrom(songs, 0); }, "play", true);
         }
@@ -250,7 +254,6 @@ internal sealed partial class MainWindow
         var msg = page switch
         {
             "History" => "Songs you play will appear here.",
-            "Favorites" => "Tap a heart to save a song on this device.",
             "Queue" => "Choose Play next or Add to queue from a song menu.",
             "Playlist" => "Add songs using the song menu.",
             "Search" => searching ? "Searching…" : searchError != "" ? searchError : "Try a different artist or song.",

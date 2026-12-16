@@ -311,6 +311,12 @@ internal sealed class Library
                 if (index < 0) throw new ArgumentException("This track is not in that playlist.");
                 songs.RemoveAt(index);
                 return null;
+            case "unstarLocal":
+                // Retried sync completions must never toggle a song back on.
+                var synced = Id(item?["id"]);
+                for (int i = favorites.Count - 1; i >= 0; i--)
+                    if (Id(favorites[i]) == synced) favorites.RemoveAt(i);
+                return null;
             case "star":
                 var favorite = Find(favorites, Id(item?["id"]));
                 if (favorite >= 0)

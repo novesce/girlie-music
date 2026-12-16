@@ -64,7 +64,7 @@ internal sealed partial class MainWindow
         var links = Row(27);
         foreach (var (name, title) in Sections)
         {
-            bool active = page == name || name == "Apple Music" && page == "Apple Favorites";
+            bool active = page == name || name == "Apple Music" && page == "Girlie favorites";
             var label = DisplayText(title, 37, active ? "#ffffff" : "#a39fa9");
             var current = new Border { Height = 3, Width = 30, Background = active ? Ink(Accent) : Brushes.Transparent,
                 HorizontalAlignment = HorizontalAlignment.Left, Margin = new(2, 3, 0, 0) };
@@ -192,8 +192,7 @@ internal sealed partial class MainWindow
         var listHeader = Line("*,Auto", playlists, Btn("", () => EditPlaylist(false), "plus", hint: "New playlist"));
         listHeader.Margin = new(0, 20, 0, 4);
         var links = Col(1, history,
-            Nav("Videos", "video"), Nav("Apple Favorites", "star"),
-            Link("Girlie favorites", "heart", () => Navigate("Favorites"), page == "Favorites"),
+            Nav("Videos", "video"), Nav("Girlie favorites", "heart"),
             Nav("History", "history"), Nav("Downloads", "download"),
             Nav("Queue", "queue", (db["queue"] as System.Text.Json.Nodes.JsonArray)?.Count ?? 0), listHeader);
         var lists = Items(db["playlists"]);

@@ -79,7 +79,7 @@ internal sealed partial class MainWindow
             ["web"] = ("Open Apple Library", "Ctrl+D1"),
             ["home"] = ("Discover", "Ctrl+D2"),
             ["favorites"] = ("Girlie favorites", "Ctrl+D3"),
-            ["appleFavorites"] = ("Apple Favorites", "Ctrl+D8"),
+            ["appleFavorites"] = ("Girlie favorites (alternate)", "Ctrl+D8"),
             ["history"] = ("Listening history", "Ctrl+D4"),
             ["chart"] = ("Top 50", "Ctrl+D5"),
             ["radio"] = ("Apple Music radio", "Ctrl+D6"),

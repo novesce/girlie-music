@@ -12,12 +12,12 @@ internal sealed partial class MainWindow
 {
     private Control CloudHeading()
     {
-        bool favorites = page == "Apple Favorites";
-        var actions = Row(5, Btn(favorites ? "Library" : "Favorites",
-            () => Navigate(favorites ? "Apple Music" : "Apple Favorites", new AppleView(appleView.Tab)),
+        bool favorites = page == "Girlie favorites";
+        var actions = Row(5, Btn(favorites ? "Library" : "Girlie favorites",
+            () => Navigate(favorites ? "Apple Music" : "Girlie favorites", new AppleView(appleView.Tab)),
             favorites ? "music" : "star"));
         if (authorized) actions.Children.Add(Btn("Account", () => Run(apple.Show()), "user"));
-        Control title = Col(2, Caption("Apple Music", Accent), DisplayText(favorites ? "favorites" : "your library", 42));
+        Control title = Col(2, Caption("Apple Music", Accent), DisplayText(favorites ? "girlie favorites" : "your library", 42));
         if (!appleView.Root && authorized)
         {
             var label = appleView.Title;
@@ -54,6 +54,12 @@ internal sealed partial class MainWindow
         var heading = CloudHeading();
         if (!authorized)
         {
+            if (FavoritePage && Items(db["favorites"]) is { Count: > 0 } local)
+            {
+                var connect = Line("*,Auto", PageNote("Saved on this device. Sign in to see your Apple Music favorites and sync songs."),
+                    Btn("Sign in", SignIn, "user"));
+                return Rows("Auto,Auto,*", heading, connect, TrackList(local));
+            }
             bool busy = apple.Checking || apple.SigningIn || login;
             var intro = apple.SessionError != "" ? "Apple Music is unavailable" : apple.SigningIn ? "Sign in with Apple" :
                 busy ? "Connecting to Apple Music…" : "Connect Apple Music";
@@ -70,7 +76,8 @@ internal sealed partial class MainWindow
         string message = fetching ? "Loading " + kind + "…" : failed ? source.Error : source.Warning;
         void Retry() => FetchLibrary(failed ? source.RequestOffset > 0 : source.NextOffset.HasValue);
         string next = failed ? "Retry" : source.NextOffset.HasValue ? "Load more " + kind : "Refresh";
-        if (source.Songs.Count == 0 && !ShowRelated)
+        int total = FavoritePage ? CombinedFavorites().Count : source.Songs.Count;
+        if (total == 0 && !ShowRelated)
         {
             var label = fetching ? "Loading " + kind + "…" : failed ? "Couldn’t load " + kind :
                 source.NextOffset.HasValue ? "No matches on this page" : "No " + kind + " yet";
@@ -92,7 +99,7 @@ internal sealed partial class MainWindow
             libraryFilter = filter.Text?.Trim() ?? "";
             var items = Songs();
             count.Text = ShowRelated ? $"{items.Count} starred" : libraryFilter != "" ?
-                $"{items.Count} of {source.Songs.Count}" : $"{items.Count} {kind}" + (source.NextOffset.HasValue ? " loaded" : "");
+                $"{items.Count} of {total}" : $"{items.Count} {kind}" + (source.NextOffset.HasValue ? " loaded" : "");
             playAll.IsEnabled = items.Any(s => TextOf(s, "id") != "");
             list.Child = kind != "songs" ? CollectionTiles(items) : items.Count > 0 ? TrackList(items) :
                 Empty("No matches", "Try a different title, artist or album.", "Clear filter", filter.Clear);
@@ -167,7 +174,7 @@ internal sealed partial class MainWindow
             }
             if (loadingCollection == appleFavorites) body.Children.Add(PageNote("Loading favorite songs…"));
             else if (appleFavorites.Error != "" || appleFavorites.NextOffset.HasValue)
-                body.Children.Add(Btn("Show favorite songs", () => Navigate("Apple Favorites"), "star"));
+                body.Children.Add(Btn("Show favorite songs", () => Navigate("Girlie favorites"), "star"));
         }
         return new ScrollViewer { Content = body };
     }

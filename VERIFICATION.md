@@ -17,7 +17,7 @@ GIRLIE_TEST_MEDIA=1 ./build.sh
 The first command runs the managed suite and builds the release. With
 the environment variable set, the media checks use a private D-Bus
 session and a silent libmpv output. Check the output for skipped codec
-tests if FFmpeg or ffprobe is missing. The second command tests the three
+tests if FFmpeg or ffprobe is missing. The second command tests the four
 Apple player adapters with simulated page and MusicKit responses.
 
 - **Apple Music** checks windowless playback and reconnection, the explicit
@@ -51,6 +51,22 @@ Apple player adapters with simulated page and MusicKit responses.
   collision handling and saved track associations. The encoder tests
   compare decoded PCM hashes for 16-bit WAV and 24-bit ALAC, check AAC
   conversion and verify that an existing FLAC stays byte-identical.
+
+## Girlie favorites
+
+Offline tests cover merging local and Apple songs by catalog ID, preserving
+unmatched items and queue entries, and removing a local marker exactly
+once. Simulated MusicKit tests cover batch reads, guest and origin checks,
+explicit add and remove operations, delayed confirmations and sign-out
+during a request. A 980 × 698 desktop fixture showed the local Sync action
+and both shortcuts opening the same collection.
+
+A separate, authorized live check selected one existing Apple library song
+with a confirmed negative favorite flag. The player added the favorite,
+read back a positive flag, removed it and verified the negative flag again.
+A fresh player session verified the song was absent from Favorite Songs.
+The test excluded existing device favorites. The automated suite never
+writes to an Apple account.
 
 ## Firefox and spatial effects
 

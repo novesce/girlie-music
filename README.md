@@ -62,7 +62,7 @@ No global font settings are changed.
 2. Open **Library** with **Ctrl+1**. Browse songs, albums, artists and
    playlists. Choose an artist to see their albums in your library.
    Open an album or playlist to play its tracks.
-3. Open **Apple Favorites** with **Ctrl+8** or launch with
+3. Open **Girlie favorites** with **Ctrl+3** or **Ctrl+8** or launch with
    `girlie-music --favorites`. Switch tabs to see songs, albums, artists or
    playlists. **From favorite songs** groups the loaded songs by album or
    artist, even if you never starred those albums or artists separately.
@@ -80,11 +80,24 @@ No global font settings are changed.
    station returns to windowless playback. Video availability depends on
    your subscription and storefront.
 
-Apple Favorites reads Apple's Favorite Songs playlist. If that playlist
-is unavailable, Girlie checks favorite flags on songs in your library and
-shows a warning. The other tabs use Apple's favorites flags on library
-items. Availability depends on the account and region. These views are
-read-only. Hearts and **Girlie favorites** (**Ctrl+3**) stay on this device.
+### Girlie favorites
+
+Click the **heart** beside a catalog song, use its **…** menu or press
+**Ctrl+L** for the current song. When signed in, this updates your Apple
+Music favorites. A filled heart marks a saved song. Click again to remove
+the favorite. Girlie checks the song’s status with Apple after each write.
+If the result is uncertain, use **Refresh** before trying again.
+
+**Songs** combines Apple’s Favorite Songs playlist with songs previously
+saved on this device. Shared catalog IDs appear once. Choose **Sync** next
+to a local song to add it to Apple Music. Girlie removes the local marker
+only after Apple confirms the save. Opening this view never uploads old
+favorites. When signed out, you can still view local favorites and choose
+**Save on device** from a heart.
+
+If Apple’s playlist is unavailable, Girlie checks favorite flags on songs
+in your Apple library and shows a warning. Albums, artists and playlists
+remain browse-only. The sync action covers catalog songs.
 
 Use **Refresh** to check for changes. **Load more** fetches another batch.
 Filtering, sorting and Play all use the loaded items. Songs that lack a
@@ -271,8 +284,8 @@ names and mappings without downloading audio.
 | Adjust volume or mute | Ctrl+Up / Ctrl+Down / Ctrl+M |
 | Apple Library | Ctrl+1 |
 | Library albums, artists or playlists | Ctrl+Shift+A / Ctrl+Shift+I / Ctrl+Shift+L |
-| Apple Favorites | Ctrl+8 |
-| Girlie favorites | Ctrl+3 |
+| Girlie favorites | Ctrl+3 or Ctrl+8 |
+| Toggle the current song’s favorite | Ctrl+L |
 | Live radio | Ctrl+6 |
 | Music videos | Ctrl+9 |
 | Go back or forward | Ctrl+Alt+Left / Ctrl+Alt+Right |
@@ -294,7 +307,7 @@ In **Preferences → Appearance**, adjust sidebar opacity or turn on
 to share the accent, scale, sidebar, featured banner and row density.
 Importing a theme leaves your accounts, shortcuts and music folders alone.
 
-The mini player stays on top and includes volume and a local heart button.
+The mini player stays on top and includes volume and the same favorite heart.
 Click the current song title to inspect the source. For local playback,
 Girlie reports the decoded sample rate and channel count when available.
 Apple Music controls its stream quality. Girlie displays no estimated
@@ -331,7 +344,7 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | Contents | Location |
 | --- | --- |
 | Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
-| Local playlists, favorites, queue and history | `~/.local/share/girlie-music/library.json` |
+| Local playlists, device favorites, queue and history | `~/.local/share/girlie-music/library.json` |
 | Dedicated Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
@@ -364,3 +377,8 @@ and the filename rules from
 [Kapple’s export templates](https://github.com/Kapy2003/Kapple_Music/blob/960e32754902793c96960c574e6f425f97d2aad4/engine/core/export/template.go).
 See the [upstream MIT license and copyright notices](third_party/Kapple-Music/LICENSE).
 Girlie is unaffiliated with Apple, Google, Discord or Kapple Music.
+
+The favorite controls follow [Kapple’s song action](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6209-L6255).
+Girlie uses the signed-in MusicKit player to [add songs to favorites](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
+and checks the catalog’s `inFavorites` flag for the selected song. Kapple
+is not required.

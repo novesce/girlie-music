@@ -79,7 +79,7 @@ internal sealed partial class MainWindow
             case "down": SetVolume(volume - 0.05); break;
             case "mute": SetVolume(volume > 0 ? 0 : lastVolume); break;
             case "heart":
-                if (!isVideo && TextOf(current, "id").Length > 0) Send("star", new { track = current });
+                if (!isVideo && !isStation) ToggleFavorite(current);
                 else Toast("Choose a catalog song first.");
                 break;
             case "queue": Navigate("Queue"); break;
@@ -106,8 +106,8 @@ internal sealed partial class MainWindow
             case "appleLists": Navigate("Apple Music", new AppleView("playlists")); break;
             case "web": Navigate("Apple Music"); break;
             case "home": Navigate("Discover"); break;
-            case "favorites": Navigate("Favorites"); break;
-            case "appleFavorites": Navigate("Apple Favorites"); break;
+            case "favorites":
+            case "appleFavorites": Navigate("Girlie favorites"); break;
             case "history": Navigate("History"); break;
             case "chart": Navigate("Top 50"); break;
             case "radio": Navigate("Radio"); break;

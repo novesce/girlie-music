@@ -22,6 +22,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private static readonly string Kit = Script("MusicKit");
     private static readonly string Transport = Script("Transport");
     private static readonly string LibraryScript = Script("Library");
+    private static readonly string FavoriteScript = Script("Favorites");
     private static string Script(string name)
     {
         var type = typeof(ApplePlayer);
@@ -250,6 +251,26 @@ internal sealed class ApplePlayer : IAsyncDisposable
         await Open(Home, ensure: true, interactive: IsVideo);
         if (active && IsVideo && surface.Interactive) await FocusWindow();
         Wake();
+    }
+
+    public async Task<Dictionary<string, bool>> FavoriteFlags(string[] ids, bool? desired = null)
+    {
+        var flags = new Dictionary<string, bool>(StringComparer.Ordinal);
+        if (!Authorized || !attached || ids.Length is 0 or > 50 || !ids.All(CatalogNumber) ||
+            (desired.HasValue && ids.Length != 1)) return flags;
+        var before = document;
+        try
+        {
+            var response = await surface.Evaluate(FavoriteScript + "(" + JsonSerializer.Serialize(ids) +
+                "," + JsonSerializer.Serialize(desired) + ")");
+            if (response is not JsonObject result || before != document || !Authorized || lifetime.IsCancellationRequested)
+                return flags;
+            foreach (var id in ids)
+                if (result[id] is JsonValue value && value.TryGetValue<bool>(out var state) &&
+                    (!desired.HasValue || state == desired)) flags[id] = state;
+        }
+        catch (Exception) { /* Never infer a negative favorite from a failed read. */ }
+        return flags;
     }
 
     public async Task Library(int offset, bool favorites = false, string category = "songs", string id = "")

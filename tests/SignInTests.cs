@@ -19,7 +19,7 @@ internal static class SignInTests
             Check(!MusicSurface.IsMusic(url), "reject non-player origin");
 
         var assembly = typeof(ApplePlayer).Assembly;
-        foreach (var name in new[] { "Library", "MusicKit", "Transport" })
+        foreach (var name in new[] { "Library", "MusicKit", "Transport", "Favorites" })
         {
             using var stream = assembly.GetManifestResourceStream($"GirlieMusic.src.Apple.{name}.js");
             Check(stream is { Length: > 0 }, "embedded " + name);

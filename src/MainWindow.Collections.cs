@@ -9,8 +9,8 @@ internal sealed partial class MainWindow
     private readonly AppleCollection library = new(), appleFavorites = new(), stations = new();
     private readonly Dictionary<(string Category, string Id, bool Favorites), AppleCollection> collections = [];
     private AppleCollection? loadingCollection;
-    private bool IsCloudPage => page is "Apple Music" or "Apple Favorites";
-    private bool FavoritesOnly => page == "Apple Favorites" && appleView.Root;
+    private bool IsCloudPage => page is "Apple Music" or "Girlie favorites";
+    private bool FavoritesOnly => page == "Girlie favorites" && appleView.Root;
     private bool ShowRelated => FavoritesOnly && appleView.Kind is "albums" or "artists";
     private AppleCollection Collection
     {
@@ -26,6 +26,7 @@ internal sealed partial class MainWindow
     private void ClearCollections()
     {
         loadingCollection = null;
+        ClearFavoriteFlags();
         library.Clear(); appleFavorites.Clear(); stations.Clear();
         collections.Clear();
         past.RemoveAll(v => v.View is { Root: false });
@@ -39,6 +40,19 @@ internal sealed partial class MainWindow
         loadingCollection = null;
         if (!apple.Authorized || list == null || closing) return;
         list.Receive(result);
+        if (list == appleFavorites && list.Error == "")
+        {
+            if (list.RequestOffset == 0)
+            {
+                // Dropping off the first page does not prove a song was
+                // removed. Recheck visible rows using their catalog IDs.
+                favoriteFlags.Clear();
+                requestedFlags.Clear();
+            }
+            foreach (var track in list.Songs)
+                if (FavoriteSongs.Eligible(track)) favoriteFlags[TextOf(track, "id")] = true;
+            UpdateSongButtons();
+        }
         if (page == "Radio" && list == stations) RefreshPage();
         if (!IsCloudPage) return;
         if (ShowRelated && list == Collection && !appleFavorites.Loaded && appleFavorites.Error == "")

@@ -94,7 +94,7 @@ internal sealed partial class MainWindow
         Foreground = Ink("#fcf8ff")
     };
     private readonly Dictionary<string, Geometry> shapes = [];
-    private new Control Icon(string glyph, double size = 20, string color = "#eee8f4")
+    private new Control Icon(string glyph, double size = 20, string color = "#eee8f4", bool filled = false)
     {
         if (!shapes.TryGetValue(glyph, out var shape))
             shapes[glyph] = shape = Geometry.Parse(Paths.GetValueOrDefault(glyph, Paths["music"]));
@@ -106,7 +106,7 @@ internal sealed partial class MainWindow
             StrokeThickness = 1.7,
             StrokeLineCap = PenLineCap.Round,
             StrokeJoin = PenLineJoin.Round,
-            Fill = glyph is "play" or "pause" or "next" or "previous" or "sparkle" ? ink : null
+            Fill = filled || glyph is "play" or "pause" or "next" or "previous" or "sparkle" ? ink : null
         };
         return new Viewbox
         {
