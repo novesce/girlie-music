@@ -78,15 +78,6 @@ internal sealed class MusicApp : Application
         RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new FluentTheme());
         Resources["ContentControlThemeFontFamily"] = FontManager.Current.DefaultFontFamily;
-        foreach (var (key, value) in new Dictionary<string, string>
-        {
-            ["ButtonBackgroundPointerOver"] = "#22ffffff",
-            ["ButtonBackgroundPressed"] = "#36ffffff",
-            ["TextControlBackgroundFocused"] = "#19181e",
-            ["TextControlBorderBrushFocused"] = "#ffadd3",
-            ["TextControlBackgroundPointerOver"] = "#202027",
-            ["TextControlForegroundFocused"] = "#faf6ff"
-        }) Resources[key] = Brush.Parse(value);
     }
 
     public override void OnFrameworkInitializationCompleted()

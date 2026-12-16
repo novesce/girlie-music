@@ -34,6 +34,14 @@ internal sealed partial class MainWindow
         Accent = colors.ReadableAccent(TextOf(prefs, "accent"));
         RequestedThemeVariant = colors.Light ? ThemeVariant.Light : ThemeVariant.Dark;
         Foreground = Ink(colors.Text);
+        // Fluent replaces the input fill when it gains focus or the pointer
+        // moves over it. Keep those fills paired with the selected text ink.
+        Resources["TextControlBackgroundFocused"] = Ink(colors.Panel);
+        Resources["TextControlBackgroundPointerOver"] = Ink(colors == ThemeColors.Default ? "#202027" : colors.Panel);
+        Resources["TextControlForegroundFocused"] = Foreground;
+        Resources["TextControlBorderBrushFocused"] = Ink(Accent);
+        Resources["ButtonBackgroundPointerOver"] = OverlayInk(0x22);
+        Resources["ButtonBackgroundPressed"] = OverlayInk(0x36);
         banner.Background = Ink(colors == ThemeColors.Default ? "#f527252d" : colors.Panel);
         TransparencyBackgroundFallback = Ink(colors.Background);
         Background = Translucent ? Brushes.Transparent : Ink(colors.Background);
