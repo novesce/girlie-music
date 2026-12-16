@@ -18,18 +18,41 @@ internal sealed class MusicSurface : IMusicSurface
         && parsed.Scheme == "https" && parsed.Host == "music.apple.com" && parsed.IsDefaultPort
         && parsed.UserInfo.Length == 0 && url.StartsWith("https://music.apple.com/", StringComparison.OrdinalIgnoreCase);
 
-    private static string Firefox()
+    private static readonly string[] BrowserPaths =
+        ["/usr/bin/firefox-nightly", "/opt/firefox-nightly/firefox", "/usr/bin/firefox", "/usr/bin/firefox-esr"];
+    internal static string PrivateRuntimePath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "girlie-music", "gecko", "current", "firefox");
+
+    // Use only known install locations unless the user explicitly selected an
+    // executable. A broken override must never silently open a different browser.
+    internal static (string Executable, string Name, string Profile)? ResolveFirefox(
+        string? configured, string privateRuntime, Func<string, bool> installed)
     {
-        var path = Environment.GetEnvironmentVariable("GIRLIE_FIREFOX");
-        if (string.IsNullOrEmpty(path)) path = "/usr/bin/firefox";
-        return Path.IsPathFullyQualified(path) && File.Exists(path) ? path
-            : throw new FileNotFoundException("Install Firefox or check GIRLIE_FIREFOX.");
+        string? path;
+        if (!string.IsNullOrEmpty(configured))
+            path = Path.IsPathFullyQualified(configured) && installed(configured) ? configured : null;
+        else if (Path.IsPathFullyQualified(privateRuntime) && installed(privateRuntime))
+            path = privateRuntime;
+        else path = BrowserPaths.FirstOrDefault(installed);
+        if (path == null) return null;
+        var binary = Path.GetFileName(path);
+        var directory = Path.GetFileName(Path.GetDirectoryName(path));
+        // Nightly may upgrade a profile beyond what stable can open.
+        if (path == privateRuntime || binary == "firefox-nightly" || directory is "firefox-nightly" or "nightly")
+            return (path, "Firefox Nightly", "firefox-nightly");
+        return (path, binary == "firefox-esr" || directory == "firefox-esr" ? "Firefox ESR" : "Firefox", "firefox");
     }
 
-    private static string Profile()
+    private static (string Executable, string Name, string Profile)? Firefox() =>
+        ResolveFirefox(Environment.GetEnvironmentVariable("GIRLIE_FIREFOX"), PrivateRuntimePath, File.Exists);
+
+    internal static string BrowserName => Firefox()?.Name ?? "Firefox";
+
+    private static string Profile(string channel)
     {
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "girlie-music", "firefox");
+            "girlie-music", channel);
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         InitializeProfile(profile);
         return profile;
@@ -76,7 +99,8 @@ internal sealed class MusicSurface : IMusicSurface
         ObjectDisposedException.ThrowIf(disposed, this);
         Interactive = interactive;
         var ui = SynchronizationContext.Current;
-        var c = new FirefoxConnection(Firefox(), Profile(), interactive);
+        var browser = Firefox() ?? throw new FileNotFoundException("Install Firefox or check GIRLIE_FIREFOX.");
+        var c = new FirefoxConnection(browser.Executable, Profile(browser.Profile), interactive);
         connection = c;
         void Handle(string method, JsonObject args)
         {

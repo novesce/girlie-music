@@ -15,13 +15,14 @@ while you use the desktop app.
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
 | Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
-| Browse a private library or edit playlists | [Set up the Apple Music API](#connect-the-apple-music-api) with your own credentials. |
+| Browse a private library or edit playlists | Open **Apple Library** with **Ctrl+1** and [sign in](#play-apple-music) once. |
 | Equalize playback, follow lyrics or host a listening room | Open [Music tools](#music-tools) with **Ctrl+T**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
-Browsing and library requests run directly in C#. Girlie starts a dedicated
-Firefox player on demand for Apple playback or player sign-in. Full tracks
-require a subscription. Local playback uses libmpv and works offline.
+**No developer account is needed.** Girlie uses its own hidden Firefox
+player for your Apple Music subscription and library. Public search and
+charts run directly in C# without starting Firefox. Full tracks require
+a subscription. Local playback uses libmpv and works offline.
 Subscription tracks cannot be downloaded or exported by Girlie.
 
 ## Binary packages
@@ -43,9 +44,8 @@ sudo apt install ./girlie-music_*_amd64.deb
 ```
 
 Both packages include the .NET runtime and install `/usr/bin/girlie-music`.
-For Apple Music, use a native Firefox installation with protected media enabled.
-If Firefox is installed elsewhere, set `GIRLIE_FIREFOX` to its absolute executable
-path. A sandboxed browser may be unable to open Girlie's dedicated profile.
+For Apple Music, install [private Gecko](#private-gecko) inside Girlie
+or use an existing native Firefox installation with protected media enabled.
 
 If you previously used `./install.sh`, your per-user launcher and menu entry
 may still take precedence. Run `/usr/bin/girlie-music` to try the packaged
@@ -65,14 +65,14 @@ The installer targets **Linux x86-64**. Use an X11 desktop or enable
 XWayland on Wayland. Install the build and playback dependencies first.
 
 ```bash
-sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus firefox util-linux fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
+sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus gnupg tar xz alsa-lib gtk3 util-linux fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
 ```
 
 Spatial effects are optional. They use PipeWire's built-in stereo
 convolver, `pw-cli` and `pactl`. On an existing PipeWire desktop, check
 that `pipewire`, `pipewire-pulse` and `libpulse` are installed. For
-Apple Music, use an up-to-date Firefox build with WebDriver BiDi and
-protected media support. For optional credential storage install `libsecret`
+Apple Music, set up [private Gecko](#private-gecko) or use a recent
+Firefox build with WebDriver BiDi and protected media support. For optional credential storage install `libsecret`
 on Arch or `libsecret-tools` on Debian and enable a Secret Service keyring.
 
 Build, test and install Girlie Music under your home directory.
@@ -98,16 +98,49 @@ including Thai. Install system fonts for scripts outside its coverage.
 On Arch, `noto-fonts-cjk` provides Japanese, Chinese and Korean glyphs.
 No global font settings are changed.
 
+## Private Gecko
+
+On Linux x86-64, open **Preferences → Private Gecko → Install Nightly**
+or run `girlie-music --install-gecko`. Girlie downloads an unmodified
+[Firefox Nightly build from Mozilla](https://archive.mozilla.org/pub/firefox/nightly/latest-mozilla-central/)
+into your user account. No system browser or root access is needed.
+The Debian and AUR packages include the installer. Neither ships a browser.
+
+Girlie checks the archive with GnuPG against the [Mozilla release key](https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/)
+and its pinned signing subkey before extracting it. If Mozilla changes
+signing keys, update Girlie before retrying. Use **Check for updates** in
+the same dialog to install newer builds. Each check downloads the full
+archive (about 100 MB). Earlier builds stay in the releases folder.
+Restart Girlie when convenient to switch a running player to the new build.
+
+The private copy runs in a separate process. Audio and library access stay
+hidden. Sign-in and video playback open a visible window. Nightly uses
+its own profile, so you may need to sign in once when switching from stable.
+Your default browser and regular Firefox profile are unchanged.
+
+Girlie prefers its private runtime. If absent it looks for system Nightly,
+Firefox, then Firefox ESR. Set `GIRLIE_FIREFOX` to an absolute executable
+path to override this choice. For example, to run with a stable installation
+on Arch, use `GIRLIE_FIREFOX=/usr/bin/firefox girlie-music`.
+
 ## Connect the Apple Music API
 
-Open **Preferences → Set up API**, use **Ctrl+Shift+K**, or launch
-`girlie-music --api-setup`. The four steps include shortcuts to Apple's
-developer portal. You can move between steps without losing the form.
+**Developer setup is optional.** Open **Apple Library** or run
+`girlie-music --library`. Girlie checks its existing Firefox sign-in
+automatically. If prompted, sign in once in Apple's window. The same
+session handles favorites, playlists, library browsing and regional radio.
+Your password, browser cookies and sign-in tokens stay in Firefox.
 
-**Just want to listen?** Choose **Player sign-in**. Public search,
-charts, the starter radio stations and local files work without a
-developer account. An Apple Music subscription covers full songs.
-Developer access is separate.
+To switch back from a configured API, open **Preferences → Set up API**
+or press **Ctrl+Shift+K** and choose **Use Firefox**. This keeps saved
+API credentials in your keyring. Choose **Load saved** to reconnect them.
+A missing, locked or expired developer connection falls back to the player.
+With a catalog-only token, the player still handles your personal library.
+A failed save is never resent through a different connection.
+
+If you prefer direct C# API requests, the four steps in the same window
+link to Apple's developer portal. You can also launch the guide with
+`girlie-music --api-setup`.
 
 1. **Account**. To create your own developer token, use an Account Holder
    or Admin account in the [Apple Developer Program](https://developer.apple.com/programs/enroll/).
@@ -127,8 +160,7 @@ Developer access is separate.
    details. Girlie signs a [30-day developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
    on this PC. The key file stays in place.
 4. **Connect**. Paste an existing developer token here if you skipped the
-   first three steps. A developer token alone enables catalog collections
-   and regional radio. For your library, favorites and playlists, click
+   first three steps. A developer token alone enables direct catalog access. For your library, favorites and playlists, click
    **Authorize with Apple** and approve the request in your browser.
    Enter passwords or verification codes only in Apple’s sign-in form.
    You can also paste a [Music User Token](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
@@ -162,7 +194,7 @@ does not upload local files.
    unchanged. After sign-in, Girlie closes the Apple window and reopens
    your session in the background. If a session expires, Girlie prompts
    you inside the app. Click **Sign in** to open Apple’s form.
-2. With the [personal API connection](#connect-the-apple-music-api), open **Library** with **Ctrl+1**. Browse songs, albums, artists and
+2. Open **Apple Library** with **Ctrl+1**. Browse songs, albums, artists and
    playlists. Choose an artist to see their albums in your library.
    Open an album or playlist to play its tracks.
 3. Open **Girlie favorites** with **Ctrl+3** or **Ctrl+8**. You can also launch
@@ -183,7 +215,7 @@ does not upload local files.
 ### Live radio
 
 Sign in, open **Radio** with **Ctrl+6** and choose a station such as
-**Apple Music 1**. Girlie includes a starter list. A connected API can
+**Apple Music 1**. Girlie includes a starter list. A signed-in player or a direct API connection can
 load stations for the selected catalog region. Choose **Refresh** to
 reload it. Playback availability depends on your subscription region.
 
@@ -204,7 +236,7 @@ live broadcast, or choose another station to change channels.
 ### Girlie favorites
 
 Click the **heart** beside a catalog song, use its **…** menu or press
-**Ctrl+L** for the current song. With a personal API connection, this updates your Apple
+**Ctrl+L** for the current song. When signed in, this updates your Apple
 Music favorites. A filled heart marks a saved song. Click again to remove
 the favorite. Girlie checks the song’s status with Apple after each write.
 If the result is uncertain, use **Refresh** before trying again.
@@ -213,7 +245,7 @@ If the result is uncertain, use **Refresh** before trying again.
 saved on this device. Shared catalog IDs appear once. Choose **Sync** next
 to a local song to add it to Apple Music. Girlie removes the local marker
 only after Apple confirms the save. Opening this view never uploads old
-favorites. Without that connection, you can still view local favorites and choose
+favorites. When signed out, you can still view local favorites and choose
 **Save on device** from a heart.
 
 If Apple’s playlist is unavailable, Girlie checks favorite flags on songs
@@ -230,7 +262,7 @@ save or play can still appear in local lists and history.
 
 Use **Ctrl+K** to search or paste an Apple Music link. Song links, including
 album links with a song ID in `?i=`, play directly and keep your queue.
-Album, artist and playlist links use the connected catalog API. For a song with a known
+Album, artist and playlist links use your Apple Music connection. For a song with a known
 album, **Song options → View album** opens its track list.
 
 When you switch songs, Girlie checks the current MusicKit queue. If Apple
@@ -240,7 +272,8 @@ through the regular player. Radio, video and previews keep their own
 playback paths. Streaming delays still depend on Apple and the connection.
 
 Playback and media keys stay in Girlie. Sign-in and video playback use a
-visible Apple window. Browsing the catalog or library does not start Firefox.
+visible Apple window. Opening your library, favorites or radio can start
+the player in the background. Browsing public charts and searching do not.
 
 ### Account and playback help
 
@@ -557,7 +590,9 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | --- | --- |
 | Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
 | Local playlists, device favorites, queue and history | `~/.local/share/girlie-music/library.json` |
-| Dedicated Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
+| Private Firefox Nightly runtime | `~/.local/share/girlie-music/gecko/` |
+| Nightly profile and Apple session | `~/.local/share/girlie-music/firefox-nightly/` |
+| Stable Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
 | Synced lyrics | `~/.local/share/girlie-music/lyrics/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |

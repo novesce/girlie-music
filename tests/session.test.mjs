@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+const script = readFileSync(new URL('../src/Apple/Session.js', import.meta.url), 'utf8');
+const json = v => JSON.parse(JSON.stringify(v));
+const market = '/v1/me/storefront';
+const library = '/v1/me/library';
+const page = '?limit=50&offset=0&include=catalog';
+const playlists = library + '/playlists';
+const favorite = '/v1/me/favorites?ids%5Bsongs%5D=11';
+const privateList = {attributes:{name:'เพลงโปรด', isPublic:false}};
+const tracks = {data:['11','22','11'].map(id => ({id,type:'songs'}))};
+function fixture() {
+    const calls = [];
+    const window = {};
+    window.top = window;
+    const kit = {isAuthorized:true, storefrontId:'th', api:{
+        async music(route, params, options) {
+            calls.push(json({route, params, options}));
+            if (typeof kit.reply === 'function') return kit.reply();
+            return kit.reply;
+        }
+    }};
+    const context = {location:{origin:'https://music.apple.com'}, window, MusicKit:{getInstance:() => kit}, URL, URLSearchParams};
+    const request = runInNewContext(script, context);
+    return {context, kit, calls, send:async (...args) => json(await request(...args))};
+}
+
+test('signed-in MusicKit supplies the subscriber region without returning account or request details', async () => {
+    const {send, calls, kit} = fixture();
+    kit.reply = {data:{data:[{id:'th', attributes:{private:'redact'}}]}, response:{status:200, headers:{private:'redact'}},
+        request:{private:'redact'}};
+    assert.deepEqual(await send('GET', market), {ok:true, data:{data:[{id:'th'}]}});
+    assert.deepEqual(calls,[{route:market, params:{}, options:{fetchOptions:{method:'GET',cache:'no-store'}}}]);
+    kit.reply = {data:{data:[{id:'TH'}]}};
+    assert.deepEqual(await send('GET', market), {ok:false,status:502});
+});
+
+test('only display fields, safe links, playable IDs and a forward offset leave the player', async () => {
+    const {send, calls, kit} = fixture();
+    kit.reply = {data:{data:[{
+        type:'library-songs', id:'i.abc', attributes:{name:'Song', artistName:'Artist', albumName:'Album',
+            artwork:{url:'https://is1.mzstatic.com/image/{w}x{h}.jpg?secret'}, durationInMillis:180000,
+            playParams:{catalogId:11,private:'secret'},inFavorites:false},
+        relationships:{catalog:{data:[{type:'songs',id:'11',attributes:{
+            url:'https://music.apple.com/th/album/title/22?i=11&secret', private:'secret',
+            artwork:{url:'https://mzstatic.com.invalid/secret'}
+        }, relationships:{albums:{data:[{id:'22',private:'secret'}]}}}]}}
+    }], next:'https://bad.invalid/secret?offset=50&extra=secret', private:'secret'}};
+    const reply = await send('GET',library + '/songs' + page + '&extend=inFavorites',null);
+    assert.equal(reply.ok,true);
+    assert.equal(reply.data.next,'?offset=50');
+    assert.deepEqual(calls[0].params,{limit:'50',offset:'0',include:'catalog',extend:'inFavorites'});
+    const row = reply.data.data[0];
+    assert.equal(row.id,'i.abc');
+    assert.equal(row.attributes.inFavorites,false);
+    assert.equal(row.attributes.playParams.catalogId,'11');
+    assert.equal(row.attributes.artwork.url,'https://is1.mzstatic.com/image/320x320.jpg');
+    const catalog = row.relationships.catalog.data[0];
+    assert.equal(catalog.attributes.url,'https://music.apple.com/th/album/title/22?i=11');
+    assert.equal(catalog.relationships.albums.data[0].id,'22');
+    assert.equal(JSON.stringify(reply).includes('secret'),false);
+    for (const next of ['?offset=0','?offset=1&offset=2','?secret','?offset=2147483648']) {
+        kit.reply.data.next = next;
+        assert.deepEqual(await send('GET',library + '/songs' + page),{ok:false,status:502});
+    }
+    assert.equal(calls.every(c => c.route === library + '/songs'),true);
+});
+
+test('albums, artists, playlists and live stations use constrained Apple routes', async () => {
+    const {send,kit,calls} = fixture();
+    kit.reply = {data:{data:[]}};
+    for (const path of ['songs','playlists','albums','artists','playlists/p.x-2/tracks','albums/l.z/tracks','artists/r.x/albums'])
+        assert.equal((await send('GET', library + '/' + path + page)).ok,true);
+    for (const path of ['playlists/pl.zz/tracks','artists/123/albums','albums/123/tracks'])
+        assert.equal((await send('GET', '/v1/catalog/jp/' + path + '?limit=50&offset=50')).ok,true);
+    kit.reply = {data:{data:[{id:'p.x',type:'library-playlists',attributes:{canEdit:false,name:'Favorite Songs'}}]}};
+    for (const suffix of ['','&l=en-US']) {
+        const reply = await send('GET',playlists + '?limit=100&offset=0' + suffix);
+        assert.equal(reply.data.data[0].attributes.canEdit,false);
+    }
+    kit.reply = {data:{data:[{id:'ra.1',type:'stations',attributes:{isLive:true,stationProviderName:'Apple',
+        url:'https://music.apple.com/jp/station/ra.1?extra'}}]}};
+    const radio = await send('GET','/v1/catalog/jp/stations?filter%5Bfeatured%5D=apple-music-live-radio');
+    assert.equal(calls.at(-1).params['filter[featured]'],'apple-music-live-radio');
+    assert.equal(radio.data.data[0].attributes.url,'https://music.apple.com/jp/station/ra.1');
+});
+
+test('return favorite flags and explicitly add or remove one song without retries', async () => {
+    const {send,kit,calls} = fixture();
+    kit.reply = {data:{data:[{id:'11',type:'songs',attributes:{name:'Private title',inFavorites:true}}]}};
+    const flags = await send('GET','/v1/catalog/th/songs?ids=11,12&extend=inFavorites');
+    assert.deepEqual(flags.data.data,[{type:'songs',id:'11',attributes:{inFavorites:true}}]);
+    kit.reply = {response:{status:202}};
+    for (const method of ['POST','DELETE']) {
+        assert.deepEqual(await send(method,favorite),{ok:true,data:{}});
+        const call = calls.at(-1);
+        assert.equal(call.route,'/v1/me/favorites');
+        assert.deepEqual(call.params,{'ids[songs]':'11'});
+        assert.equal(call.options.fetchOptions.method,method);
+    }
+    kit.reply = {response:{status:429}};
+    assert.deepEqual(await send('POST',favorite),{ok:false,status:429});
+    assert.equal(calls.length,4);
+});
+
+test('library membership, adding a track and private playlist writes preserve explicit song order', async () => {
+    const {send,kit,calls} = fixture();
+    for (const type of ['songs','albums','music-videos']) {
+        kit.reply = {data:{data:[{type:'library-'+type,id:'i.1',attributes:{name:'secret'}}]}};
+        const check = await send('GET','/v1/catalog/th/' + type + '/11/library');
+        assert.deepEqual(check.data.data,[{type:'library-'+type,id:'i.1'}]);
+        kit.reply = {response:{status:202}};
+        assert.equal((await send('POST',library+'?ids%5B'+type+'%5D=11')).ok,true);
+        assert.deepEqual(calls.at(-1).params,{['ids['+type+']']:'11'});
+    }
+    kit.reply = {response:{status:201}, data:{data:[{type:'library-playlists',id:'p.x',attributes:{name:'secret'}}]}};
+    for (const list of [privateList,{...privateList,relationships:{tracks}}]) {
+        const saved = await send('POST',playlists,JSON.stringify(list));
+        assert.deepEqual(saved.data.data,[{type:'library-playlists',id:'p.x'}]);
+        const options = calls.at(-1).options.fetchOptions;
+        assert.equal(options.method,'POST');
+        assert.equal(options.headers['Content-Type'],'application/json');
+        assert.deepEqual(JSON.parse(options.body),list);
+    }
+    kit.reply = {response:{status:204}};
+    assert.equal((await send('POST',playlists+'/p.x/tracks',JSON.stringify(tracks))).ok,true);
+    assert.deepEqual(JSON.parse(calls.at(-1).options.fetchOptions.body),tracks);
+});
+
+test('malformed inputs never reach MusicKit and cannot broaden writes', async () => {
+    const {calls,send} = fixture();
+    for (const args of [
+        ['GET','https://api.music.apple.com'+market],['GET','//invalid'],['GET',market+'?'],['GET',market+'?x=1'],
+        ['GET',market,'{}'],['GET',library+'/songs'+page+'&offset=1'],['GET',playlists+'?limit=100&offset=2147483648'],
+        ['GET',playlists+'/p.x%2f../tracks'+page],['GET','/v1/catalog/th/songs?ids=1,02&extend=inFavorites'],
+        ['POST',favorite+',22'],['POST',favorite+'&ids%5Bsongs%5D=2'],['PUT',favorite],['POST',favorite,'{}'],
+        ['DELETE',library+'?ids%5Bsongs%5D=1'],['POST',library+'?ids%5Bplaylists%5D=1'],
+        ['POST',playlists,'{'],['POST',playlists,JSON.stringify({attributes:{name:'Public',isPublic:true}})],
+        ['POST',playlists,JSON.stringify({...privateList,extra:'no'})],
+        ['POST',playlists+'/p.x/tracks',JSON.stringify({data:[]})],
+        ['POST',playlists+'/p.x/tracks',JSON.stringify({data:[{type:'songs',id:'11',extra:'no'}]})],
+        ['POST',playlists+'/p.x/tracks',JSON.stringify({data:[{type:'songs',id:'x'}]})]
+    ]) assert.deepEqual(await send(...args),{ok:false,status:400});
+    assert.equal(calls.length,0);
+});
+
+test('reject a foreign origin, frames, unsigned sessions, stale results and raw Apple errors', async () => {
+    const {kit,send,calls,context} = fixture();
+    context.location.origin = 'https://example.org';
+    assert.equal((await send('POST',favorite)).status,403);
+    context.location.origin = 'https://music.apple.com';
+    context.window.top = {};
+    assert.equal((await send('POST',favorite)).status,403);
+    context.window.top = context.window;
+    kit.isAuthorized = false;
+    assert.equal((await send('POST',favorite)).status,401);
+    assert.equal(calls.length,0);
+    kit.isAuthorized = true;
+    kit.reply = () => { kit.isAuthorized = false; return {data:{data:[{id:'th'}]}}; };
+    assert.deepEqual(await send('GET',market),{ok:false,status:401});
+    kit.isAuthorized = true;
+    kit.reply = () => { throw new Error('private'); };
+    assert.deepEqual(await send('GET',market),{ok:false,status:502});
+    kit.reply = () => { throw {data:{response:{status:403}},message:'private'}; };
+    assert.deepEqual(await send('GET',market),{ok:false,status:403});
+    kit.reply = {data:{errors:[{title:'private'}]}};
+    assert.deepEqual(await send('POST',favorite),{ok:false,status:502});
+    kit.reply = {data:{data:Array(51).fill({})}};
+    assert.deepEqual(await send('GET',library+'/songs'+page),{ok:false,status:502});
+});

@@ -17,8 +17,8 @@ internal sealed partial class MainWindow
         {
             Dialog(Col(14,
                 Line("*,Auto", DisplayText("Apple Music playlists", 27), Btn("", CloseDialog, "close", hint: "Close")),
-                PageNote("Connect a Music User Token to create private playlists and add songs to your Apple Music library playlists."),
-                Btn("Connect to Apple Music", OpenApiSetup, "user", true)));
+                PageNote("Sign in with Apple Music to create and edit your playlists. Then open Apple playlists again."),
+                Btn("Open Apple Library", UsePlayerLibrary, "user", true)));
             return;
         }
 

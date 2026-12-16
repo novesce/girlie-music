@@ -20,12 +20,13 @@ internal static class SignInTests
             Check(!MusicSurface.IsMusic(url), "reject non-player origin");
 
         var assembly = typeof(ApplePlayer).Assembly;
-        foreach (var name in new[] { "MusicKit", "Transport" })
+        foreach (var name in new[] { "MusicKit", "Transport", "Session" })
         {
             using var stream = assembly.GetManifestResourceStream($"GirlieMusic.src.Apple.{name}.js");
             Check(stream is { Length: > 0 }, "embedded " + name);
         }
         PlayerFlow().GetAwaiter().GetResult();
+        LibraryFlow().GetAwaiter().GetResult();
         VideoFlow().GetAwaiter().GetResult();
     }
 
@@ -65,6 +66,8 @@ internal static class SignInTests
         public bool RejectSpeed;
         public int Starts, SignIns;
         public readonly List<string> Pages = [];
+        public readonly List<string> Requests = [];
+        public TaskCompletionSource<JsonNode?>? Delayed;
         public event Action? DocumentChanged;
 
         public void Disconnect()
@@ -87,6 +90,14 @@ internal static class SignInTests
 
         public Task<JsonNode?> Evaluate(string script, bool isolated)
         {
+            if (!isolated && script.LastIndexOf("(...[", StringComparison.Ordinal) is var start && start >= 0)
+            {
+                var args = JsonNode.Parse(script[(start + 4)..^1])!.AsArray();
+                Check((string?)args[0] == "GET" && args[2] == null, "read-only player request");
+                Requests.Add((string)args[1]!);
+                if (Delayed != null) return Delayed.Task;
+                return Value(JsonNode.Parse("""{"ok":true,"data":{"data":[{"id":"th"}]}}"""));
+            }
             if (script.StartsWith("// SPDX"))
             {
                 return Value(true);
@@ -183,6 +194,34 @@ internal static class SignInTests
         private static Task<JsonNode?> Value(JsonNode? result) => Task.FromResult(result);
         public Task Show() { Check(Interactive, "only bring explicit windows forward"); Visible = true; return Task.CompletedTask; }
         public ValueTask DisposeAsync() => default;
+    }
+
+    private static async Task LibraryFlow()
+    {
+        var page = new Page { Authorized = true };
+        await using var player = new ApplePlayer(page);
+        var direct = new AppleApi("developer", "user");
+        var catalog = new AppleApi("developer", "");
+        Check(player.LibraryConnection(null) == null && player.LibraryConnection(catalog) == catalog &&
+            player.LibraryConnection(direct) == direct && !page.IsOpen, "public catalog keeps Firefox asleep");
+        var signedIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.Changed += () => { if (player.Authorized) signedIn.TrySetResult(); };
+        await player.EnsurePlayer();
+        await signedIn.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var session = player.LibraryConnection(null)!;
+        Check(session is { UsesPlayer: true, Personal: true } && player.LibraryConnection(catalog) == session &&
+            player.LibraryConnection(direct) == direct, "Firefox supplies missing private access only");
+        await session.ValidateAsync("th", CancellationToken.None);
+        await player.EnsurePlayer();
+        Check(page.Requests.SequenceEqual(["/v1/me/storefront"]) && page.Modes.SequenceEqual([false]) &&
+            page.Starts == 0 && page.SignIns == 0 && !page.Visible, "reuse a hidden sign-in without playing");
+        page.Delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late = session.Library(0, false, "songs", "", CancellationToken.None);
+        page.Disconnect();
+        page.Delayed.SetResult(JsonNode.Parse("""{"ok":true,"data":{"data":[]}}"""));
+        Check((await late)["error"] != null && player.LibraryConnection(null) == null, "ignore results after a disconnect");
+        Check((await session.Library(0, false, "albums", "", CancellationToken.None))["error"] != null &&
+            page.Requests.Count == 2, "no further requests from a previous session");
     }
 
     private static async Task PlayerFlow()

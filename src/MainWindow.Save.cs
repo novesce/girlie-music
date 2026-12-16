@@ -10,8 +10,8 @@ internal sealed partial class MainWindow
         {
             Dialog(Col(14,
                 Line("*,Auto", DisplayText("Add to Apple Music", 26), Btn("", CloseDialog, "close", hint: "Close")),
-                PageNote("Connect a Music User Token first. Then choose Add to library again to save this item."),
-                Btn("Connect to Apple Music", OpenApiSetup, "user", true)));
+                PageNote("Sign in with Apple Music first. Then choose Add to library again to save this item."),
+                Btn("Open Apple Library", UsePlayerLibrary, "user", true)));
             return;
         }
         var lifetime = apiLifetime.Token;

@@ -118,12 +118,13 @@ internal sealed partial class MainWindow : Window
         ConfigurePlayer();
         bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
-        page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
+        page = offlineStart ? "Downloads" : signIn || args.Contains("--library") ? "Apple Music" :
+            favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
-            // Browsing never launches the playback engine.
+            // Public catalog browsing never launches the playback engine.
             if (!offlineStart)
             {
                 FetchCharts(repaint: false);
@@ -132,7 +133,8 @@ internal sealed partial class MainWindow : Window
             InitializeTray();
             Repaint();
             Run(RestoreApi());
-            if (args.Contains("--api-setup")) Dispatcher.UIThread.Post(OpenApiSetup);
+            if (args.Contains("--gecko")) Dispatcher.UIThread.Post(OpenGecko);
+            else if (args.Contains("--api-setup")) Dispatcher.UIThread.Post(OpenApiSetup);
             else if (args.Contains("--tools")) Dispatcher.UIThread.Post(OpenTools);
             Send("library"); RefreshDownloads();
             ReloadSources();
@@ -306,7 +308,8 @@ internal sealed partial class MainWindow : Window
         }
         wasApplePlaying = apple.Playing;
         if (login && apple.Authorized) { login = false; Activate(); }
-        if (apple.SessionError != "") login = false;
+        if (apple.SessionError != "" || (!apple.Checking && !apple.SigningIn && apple.AccountStatus == "guest")) login = false;
+        SyncLibraryConnection();
         AccountUI();
         UpdatePlayback();
     }

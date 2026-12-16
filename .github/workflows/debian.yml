@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: novesce/avernella-packaging
-          ref: a22bfc6187839ada1fa5f6bbd094f58c4b1021bb
+          ref: 46d9d7e9a4017d1ac4c0e9193914c7c5b92c2c78
           path: packaging
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5

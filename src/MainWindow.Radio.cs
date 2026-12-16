@@ -33,11 +33,11 @@ internal sealed partial class MainWindow
         }).ToList();
         bool busy = loadingCollection == stations;
         var title = Col(2, Caption("Apple Music", Accent), DisplayText("live radio", 42));
-        var action = ApiConnected ? Btn("Refresh", () => FetchStations(), "reload") : Btn("Set up API", OpenApiSetup, "user", true);
-        action.IsEnabled = !busy;
+        var action = ApiConnected ? Btn("Refresh", () => FetchStations(), "reload") : Btn(LibraryAction, ConnectLibrary, "user", true);
+        action.IsEnabled = !busy && (ApiConnected || (!restoringApi && !apple.Checking));
         var header = Col(8, Line("*,Auto", title, action));
         string message = busy ? "Checking your regional lineup…" : stations.Error != "" ? stations.Error :
-            !ApiConnected ? "Play a live station below. Connect the API for regional stations." : "";
+            !ApiConnected ? LibraryHint : "";
         if (message != "") header.Children.Add(PageNote(message));
         header.Margin = new(0, 0, 0, 20);
         if (lineup.Count == 0)

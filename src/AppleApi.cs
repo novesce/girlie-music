@@ -6,7 +6,8 @@ using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
-// REST credentials stay in this client. Apple playback has its own login.
+// Reuse the same mappings with either a direct REST connection or the
+// signed-in player. A connection never retries requests through the other.
 internal sealed partial class AppleApi
 {
     private static readonly HttpClient Shared = new(new SocketsHttpHandler
@@ -19,11 +20,18 @@ internal sealed partial class AppleApi
         DefaultRequestVersion = HttpVersion.Version20, Timeout = TimeSpan.FromSeconds(15),
         MaxResponseContentBufferSize = 5 * 1024 * 1024
     };
-    private readonly HttpClient http;
-    private readonly string developer, user;
+    private readonly HttpClient http = Shared;
+    private readonly string developer = "", user = "";
+    private readonly Func<HttpMethod, string, string?, CancellationToken, Task<JsonObject>>? player;
     private string? storefront;
     private readonly SemaphoreSlim regionLock = new(1, 1);
-    internal bool Personal => user.Length != 0;
+    internal bool Expired => !UsesPlayer && AppleCredentials.Expiry(developer) is { } expiry && expiry <= DateTimeOffset.UtcNow;
+    internal bool UsesPlayer => player != null;
+    internal bool Personal => UsesPlayer || user.Length != 0;
+    internal AppleApi(Func<HttpMethod, string, string?, CancellationToken, Task<JsonObject>> send)
+    {
+        player = send ?? throw new ArgumentNullException(nameof(send));
+    }
     internal AppleApi(string developerToken, string userToken) : this(Shared, developerToken, userToken) { }
     internal AppleApi(HttpClient http, string developerToken, string userToken)
     {
@@ -43,13 +51,21 @@ internal sealed partial class AppleApi
             || uri.Host != "api.music.apple.com" || !uri.AbsolutePath.StartsWith("/v1/", StringComparison.Ordinal))
             throw new ArgumentException("Invalid music API route.");
         if (personal && !Personal) throw new IOException("A Music User Token is required for this request.");
-        using var request = new HttpRequestMessage(method, uri) { Version = http.DefaultRequestVersion };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", developer);
-        if (personal) request.Headers.Add("Music-User-Token", user);
-        request.Headers.Accept.ParseAdd("application/json");
-        if (body != null) request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
         try
         {
+            if (player != null)
+            {
+                // The player owns authorization. Discard late results if the
+                // user signed out or switched connections during the call.
+                var result = await player(method, path, body, token).WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                return CheckedResponse(result);
+            }
+            using var request = new HttpRequestMessage(method, uri) { Version = http.DefaultRequestVersion };
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", developer);
+            if (personal) request.Headers.Add("Music-User-Token", user);
+            request.Headers.Accept.ParseAdd("application/json");
+            if (body != null) request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
             using var response = await http.SendAsync(request, token).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
                 throw new IOException(response.StatusCode switch
@@ -65,9 +81,7 @@ internal sealed partial class AppleApi
             var bytes = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
             if (bytes.Length == 0 && method != HttpMethod.Get) return new();
             var options = new JsonDocumentOptions { AllowDuplicateProperties = false, MaxDepth = 48 };
-            if (JsonNode.Parse(bytes, documentOptions: options) is not JsonObject result ||
-                result["errors"] is not (null or JsonArray { Count: 0 })) throw new JsonException();
-            return result;
+            return CheckedResponse(JsonNode.Parse(bytes, documentOptions: options) as JsonObject);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new IOException("Apple Music API timed out. Try again."); }
@@ -75,14 +89,18 @@ internal sealed partial class AppleApi
         catch (JsonException) { throw new IOException("Apple returned an invalid music response."); }
     }
 
+    private static JsonObject CheckedResponse(JsonObject? result) =>
+        result != null && result["errors"] is null or JsonArray { Count: 0 } ? result : throw new JsonException();
+
     private static bool MarketCode(string value) => value.Length == 2 && value.All(char.IsAsciiLetterLower);
     private async Task<string> Storefront(CancellationToken token)
     {
-        await regionLock.WaitAsync(token).ConfigureAwait(false);
+        // The player runs on the desktop synchronization context.
+        await regionLock.WaitAsync(token).ConfigureAwait(UsesPlayer);
         try
         {
             if (storefront != null) return storefront;
-            var response = await SendAsync(HttpMethod.Get, "/v1/me/storefront", true, token).ConfigureAwait(false);
+            var response = await SendAsync(HttpMethod.Get, "/v1/me/storefront", true, token).ConfigureAwait(UsesPlayer);
             if (response["data"] is not JsonArray { Count: 1 } data || data[0] is not JsonObject item ||
                 !MarketCode(CollectionString(item["id"]))) throw new IOException("Apple couldn't verify your subscription region.");
             return storefront = CollectionString(item["id"]);

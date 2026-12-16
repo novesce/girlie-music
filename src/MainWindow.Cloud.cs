@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
         var actions = Row(5, Btn(favorites ? "Library" : "Girlie favorites",
             () => Navigate(favorites ? "Apple Music" : "Girlie favorites", new AppleView(appleView.Tab)),
             favorites ? "music" : "star"));
-        if (CanBrowse) actions.Children.Add(Btn("API", OpenApiSetup, "user"));
+        if (directApi != null) actions.Children.Add(Btn("API", OpenApiSetup, "user"));
         Control title = Col(2, Caption("Apple Music", Accent), DisplayText(favorites ? "girlie favorites" : "your library", 42));
         if (!appleView.Root && CanBrowse)
         {
@@ -61,14 +61,12 @@ internal sealed partial class MainWindow
         {
             if (FavoritePage && Items(db["favorites"]) is { Count: > 0 } local)
             {
-                var connect = Line("*,Auto", PageNote("Saved on this device. Connect the API to see your Apple Music favorites and sync songs."),
-                    Btn("Set up API", OpenApiSetup, "user"));
+                var connect = Line("*,Auto", PageNote("Saved on this device. " + LibraryHint),
+                    Btn(LibraryAction, ConnectLibrary, "user"));
                 return Rows("Auto,Auto,*", heading, connect, TrackList(local));
             }
-            return Rows("Auto,*", heading, Empty("Connect Apple Music",
-                appleView.Catalog ? "Add a developer token to browse this collection." :
-                "Add a developer token and Music User Token to see your library. Player sign-in is separate.",
-                "Set up API", OpenApiSetup));
+            return Rows("Auto,*", heading, Empty(CheckingLibrary ? "Connecting to Apple Music" : "Connect Apple Music",
+                LibraryHint, LibraryAction, ConnectLibrary));
         }
         var source = Collection;
         var kind = appleView.Kind;

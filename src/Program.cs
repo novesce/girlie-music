@@ -11,7 +11,8 @@ namespace GirlieMusic;
 internal static class Program
 {
     [STAThread]
-    public static int Main(string[] args) => AppBuilder.Configure<MusicApp>()
+    public static int Main(string[] args) => args is ["--install-gecko"]
+        ? InstallGecko() : AppBuilder.Configure<MusicApp>()
         .UsePlatformDetect()
         .With(new FontManagerOptions
         {
@@ -23,6 +24,23 @@ internal static class Program
         })
         .With(new X11PlatformOptions { WmClass = "girlie-music" })
         .StartWithClassicDesktopLifetime(args);
+
+    private static int InstallGecko()
+    {
+        using var stop = new CancellationTokenSource();
+        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.Cancel(); };
+        Console.CancelKeyPress += cancel;
+        try
+        {
+            GeckoInstaller.InstallAsync(new Progress<string>(Console.WriteLine), stop.Token).GetAwaiter().GetResult();
+            Console.WriteLine("Private Firefox Nightly build " + GeckoInstaller.InstalledBuild + " is ready.");
+            return 0;
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }
+        catch (IOException e) { Console.Error.WriteLine(e.Message); return 1; }
+        catch (Exception) { Console.Error.WriteLine("Unable to install the private runtime."); return 1; }
+        finally { Console.CancelKeyPress -= cancel; }
+    }
 }
 
 internal sealed class MusicApp : Application

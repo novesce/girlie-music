@@ -31,7 +31,7 @@ internal sealed partial class MainWindow
         var load = Btn("Load saved", () => Connect(loadSaved: true));
         load.IsVisible = saved && available;
         var forget = Btn("Forget", Forget);
-        forget.IsVisible = ApiConnected || saved;
+        forget.IsVisible = directApi != null || saved;
         var save = Btn("Check and save", () => Connect(save: true), primary: true);
         save.IsVisible = available;
         var once = Btn("Use once", () => Connect(), primary: !available);
@@ -54,11 +54,11 @@ internal sealed partial class MainWindow
         }
 
         var accountPage = Col(13,
-            Txt("Do I need a developer account?", 21, bold: true),
-            PageNote("Search, charts, live radio and playback work without API keys. For full songs, use Player sign-in with your Apple Music subscription."),
-            Row(7, Btn("Player sign-in", () => { CloseDialog(); SignIn(); }, "play"),
+            Txt("Use your Apple Music sign-in", 21, bold: true),
+            PageNote("Girlie automatically uses Firefox for your library, favorites and playlists without API keys. Use the same Apple Music sign-in as playback."),
+            Row(7, Btn("Use Firefox", UseFirefox, "music", true),
                 Btn("Skip setup", CloseDialog)),
-            Card(Col(9, Caption("For library and favorites", Accent),
+            Card(Col(9, Caption("Optional · Direct API access", Accent),
                 PageNote("Create keys as an Account Holder or Admin in the Apple Developer Program. Membership usually costs US$99 per year, separate from your music subscription."),
                 Row(6, Link("Developer account", "account/"), Link("Enrollment details", "programs/enroll/")),
                 PageNote("In your Apple Developer account, open Membership details. Copy your 10-character Team ID here.", size: 13),
@@ -109,11 +109,11 @@ internal sealed partial class MainWindow
                 Row(4, Btn("Authorize with Apple", Authorize, "user", true), manual),
                 user), padding: 14),
             PageNote("Enter passwords and verification codes only on Apple’s sign-in page. " + keyring, size: 13),
-            Line("*,Auto", Btn("Back", () => ShowStep(2), "left"), Row(4, once, save)));
+            Line("*,Auto", Row(4, Btn("Back", () => ShowStep(2), "left"), Btn("Use Firefox", UseFirefox)), Row(4, once, save)));
         pages = [accountPage, mediaPage, privatePage, connectPage];
         var header = Line("*,Auto", DisplayText("Apple Music API", 30), Btn("", CloseDialog, "close", hint: "Close"));
-        var state = Line("*,Auto", Caption(ApiPersonal ? "Library connected" : ApiConnected ? "Catalog connected" :
-            saved ? "Connection saved" : "Guided setup", Accent), Row(4, load, forget));
+        var state = Line("*,Auto", Caption(directApi?.Personal == true ? "Library API connected" : directApi != null ? "Catalog API connected" :
+            saved ? "Saved API available" : "Guided setup", Accent), Row(4, load, forget));
         form.Children.AddRange([state, steps, section]);
         var body = Col(11, header, form, status, cancelConsent);
         scroll.Content = body;
@@ -139,7 +139,7 @@ internal sealed partial class MainWindow
                 : "Paste your developer token or generate one in the Private key step.";
         };
         expiry.Text = "Paste your developer token or generate one in the Private key step.";
-        ShowStep(ApiConnected || saved ? 3 : 0);
+        ShowStep(directApi != null ? 3 : 0);
         Dialog(scroll, 620);
 
         void ShowStep(int current)
@@ -317,6 +317,11 @@ internal sealed partial class MainWindow
                 }
                 if (token.IsCancellationRequested || closing) return;
                 CloseDialog();
+                if (save || loadSaved)
+                {
+                    prefs.Remove("preferFirefoxLibrary");
+                    SaveSettings();
+                }
                 ApplyApi(api);
                 Toast(api.Personal ? "Apple Music library connected." : "Apple Music catalog connected.");
             }
@@ -334,7 +339,7 @@ internal sealed partial class MainWindow
                 if (token.IsCancellationRequested || closing) return;
                 CloseDialog();
                 ApplyApi(null);
-                Toast("Apple Music API disconnected.");
+                Toast("Direct API disconnected. Your library now uses Firefox.");
             }
             catch (Exception) { status.Text = "Couldn’t remove saved credentials. Unlock your keyring and try again."; }
             finally { form.IsEnabled = true; }

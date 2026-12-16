@@ -35,8 +35,7 @@ internal sealed partial class MainWindow
             Tool("Listening room", following != null ? "Following " + followingAt : room?.Active == true ? "Hosting  ·  " + requests.Count + " pending requests" :
                 "Remote control and shared song requests", "queue", OpenRoom),
             Tool("Apple playlists", "Create a playlist or add songs from Girlie", "list", () => OpenApplePlaylists()),
-            Tool("Apple Music API", ApiPersonal ? "Library connected" : ApiConnected ?
-                "Catalog connected" : "Connect your catalog and library", "user", OpenApiSetup));
+            Tool("Apple Music connection", ConnectionLabel, "user", OpenApiSetup));
         Dialog(new ScrollViewer { Content = panel }, 560);
     }
 

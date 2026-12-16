@@ -50,6 +50,7 @@ internal sealed partial class MainWindow
         search.Watermark = page == "Videos" ? "Search videos" : "Search music";
         if (IsCloudPage || page == "Radio")
         {
+            EnsureLibraryPlayer();
             if (page == "Radio") { if (!stations.Loaded && ApiConnected) FetchStations(repaint: false); }
             else if (CanBrowse) OpenCollection(replay);
         }

@@ -85,11 +85,16 @@ internal sealed partial class MainWindow
         if (savingFavorites.Contains(id)) return;
         if (!ApiPersonal)
         {
-            if (LocalHeart(id)) { Send("unstarLocal", new { track = song }); return; }
+            bool local = LocalHeart(id);
             Dialog(Col(12, Line("*,Auto", Txt("Girlie favorites", 22), Btn("", CloseDialog, "close")),
-                PageNote("Connect the API to sync favorites with Apple Music, or save this song on this device."),
-                Row(8, Btn("Set up API", OpenApiSetup, "user", true),
-                    Btn("Save on device", () => { CloseDialog(); Send("star", new { track = song }); }, "heart"))), 460);
+                PageNote(local ? "This song is saved on this device. Sign in to sync your favorites." :
+                    "Use your Apple Music sign-in to sync favorites, or save this song on this device."),
+                Row(8, Btn("Open Apple Library", UsePlayerLibrary, "user", true),
+                    Btn(local ? "Remove locally" : "Save on device", () =>
+                    {
+                        CloseDialog();
+                        Send(local ? "unstarLocal" : "star", new { track = song });
+                    }, local ? "close" : "heart"))), 460);
             return;
         }
         if (LocalHeart(id) && !favoriteFlags.GetValueOrDefault(id))

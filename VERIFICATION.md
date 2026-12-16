@@ -86,6 +86,41 @@ ready player stayed at 0.2 ms. Girlie polls more frequently during the
 first 1.5 seconds of an authorized start and near the end of a song.
 These measurements exclude the network, actual playback and rendering.
 
+## Private Gecko runtime
+
+`FirefoxRuntimeTests` checks runtime selection, invalid overrides and
+separate Nightly and stable profile paths. `GeckoInstallerTests` checks
+archive selection, signature status parsing, key fingerprints, invalid
+signatures and build metadata. These tests use fixtures.
+
+For a live installation test, run `girlie-music --install-gecko` under
+a fresh user data directory. Check that the `current` symlink resolves
+to a verified Nightly release. Repeating the install should keep that
+build selected. On a signed-in desktop the private Nightly build
+`20261216095257` passed the read-only library checks below. This check
+did not test protected playback.
+
+## Firefox library fallback
+
+With no developer credentials, start `girlie-music --library`. A saved
+player sign-in should load your library without a visible browser or
+autoplay. Check the Songs, Albums, Artists and Playlists tabs, then
+Girlie favorites and Radio. For a signed-out profile, expect an Apple
+sign-in action and access to local favorites. Opening a view sends no
+library changes.
+
+`SignInTests` exercises hidden session reuse, direct API priority and
+discarding replies after a disconnect. `AppleSessionTests` uses synthetic
+responses for library, favorites and playlist requests, including cancellation
+and failed writes. `tests/session.test.mjs` runs the browser adapter against
+a simulated MusicKit instance and checks the allowed routes, account changes
+and data returned to Girlie.
+
+A read-only test with a signed-in Firefox profile and no API keys loaded
+songs, albums, artists, playlists, favorites and regional stations. It also
+read a song’s favorite status. Playback stayed stopped. Mutations through
+this adapter have only been tested with simulated responses.
+
 ## Apple Music API
 
 API access and subscription playback have separate authorization paths.

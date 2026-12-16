@@ -21,6 +21,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
 {
     private static readonly string Kit = Script("MusicKit");
     private static readonly string Transport = Script("Transport");
+    private static readonly string Session = Script("Session");
     private static string Script(string name)
     {
         var type = typeof(ApplePlayer);
@@ -113,6 +114,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private Snapshot previous;
     private void Publish()
     {
+        if (!Authorized) librarySession = null;
         if (!Playing || !IsStation || !Authorized) RadioSong = null;
         var next = new Snapshot(Track, RadioSong, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
             Checking, Authorized, SigningIn, AccountStatus, SessionError, VideoWidth, VideoHeight, CanChangeSpeed, EffectiveSpeed);
@@ -137,6 +139,8 @@ internal sealed class ApplePlayer : IAsyncDisposable
     {
         if (!active || lifetime.IsCancellationRequested) return;
         document++;
+        bool hadAccount = Authorized;
+        Authorized = false;
         attached = checkedSession = Playing = Preview = ProtectedAudio = false;
         RadioSong = null;
         VideoWidth = VideoHeight = 0;
@@ -144,6 +148,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         lastRead = Now;
         checkBy = lastRead + 30000;
         grace = 0;
+        if (hadAccount) Publish();
         Wake();
     }
 
@@ -170,7 +175,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
             catch (Exception)
             {
                 if (!lifetime.IsCancellationRequested)
-                    Fail("Apple Music couldn’t open. Check your connection and Firefox installation, then retry.");
+                    Fail("Apple Music couldn’t open. Check your connection or open Preferences → Private Gecko.");
             }
         }
         finally
@@ -182,6 +187,41 @@ internal sealed class ApplePlayer : IAsyncDisposable
     }
 
     public Task EnsurePlayer() => Open(Home, ensure: true);
+
+    // A personal API connection has priority. Otherwise, bind library work to
+    // this signed-in document. Never carry old account state across a reload.
+    private AppleApi? librarySession;
+    internal AppleApi? LibraryConnection(AppleApi? direct)
+    {
+        if (direct?.Personal == true || !Authorized || lifetime.IsCancellationRequested) return direct;
+        if (librarySession != null) return librarySession;
+        AppleApi? session = null;
+        session = new AppleApi(async (method, path, body, token) =>
+        {
+            bool Current() => !lifetime.IsCancellationRequested && Authorized && active &&
+                !navigating && surface.IsOpen && librarySession == session;
+            token.ThrowIfCancellationRequested();
+            if (!Current()) throw new IOException("Reconnect Apple Music to load your library.");
+            string args = JsonSerializer.Serialize(new[] { method.Method, path, body });
+            JsonNode? result;
+            try
+            {
+                result = await surface.Evaluate(Session + "(..." + args + ")")
+                    .WaitAsync(TimeSpan.FromSeconds(16), token);
+            }
+            catch (Exception)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new IOException("The Apple Music player did not respond.");
+            }
+            token.ThrowIfCancellationRequested();
+            if (!Current() || result is not JsonObject reply || reply["ok"] is not JsonValue ok ||
+                !ok.TryGetValue<bool>(out var accepted) || !accepted || reply["data"] is not JsonObject data)
+                throw new IOException("Apple Music couldn’t complete the request. Check your player sign-in.");
+            return data;
+        });
+        return librarySession = session;
+    }
     public async Task Browse(string url)
     {
         if (!MusicSurface.IsMusic(url))
