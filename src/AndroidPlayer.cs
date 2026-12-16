@@ -208,6 +208,42 @@ internal static class AndroidPlayer
         await RunAdb(token, true, "-s", serial, "shell", "cmd", "media_session", "dispatch", key);
     }
 
+    internal static (int Value, int Max) ParseVolume(string report)
+    {
+        var match = Regex.Match(report, @"\bvolume is ([0-9]{1,3}) in range \[0\.\.([0-9]{1,3})\]");
+        if (match.Success && int.TryParse(match.Groups[1].Value, out int value) &&
+            int.TryParse(match.Groups[2].Value, out int max) && max > 0 && value <= max)
+            return (value, max);
+        throw new IOException("Couldn’t read Android media volume.");
+    }
+
+    internal static async Task<(int Value, int Max)> MediaVolumeAsync(int step, CancellationToken token)
+    {
+        if (step is < -1 or > 1) throw new ArgumentOutOfRangeException(nameof(step));
+        var serial = await Running(token);
+        if (serial == null || !MusicOnly(await Query(token, "-s", serial, "shell", "cmd", "media_session", "list-sessions")))
+            throw new IOException("Open Apple Music in Android first.");
+        // STREAM_MUSIC belongs to the dedicated guest. Never write a saved level
+        // at startup or apply a change to Linux or the listening device.
+        if (step != 0)
+        {
+            // This Play image acknowledges media_session --adj without changing
+            // the mixer. Only use a volume key when it targets playing media.
+            var visible = await Query(token, "-s", serial, "shell",
+                "dumpsys activity activities | grep -F topResumedActivity | head -1");
+            var active = await Query(token, "-s", serial, "shell",
+                "dumpsys audio | grep -F 'state:started' | grep -F 'usage=USAGE_MEDIA' | head -1");
+            if (!visible.Contains(" " + Package + "/", StringComparison.Ordinal) ||
+                !active.Contains("usage=USAGE_MEDIA", StringComparison.Ordinal) || !await Owns(serial, token))
+                throw new IOException("Play a song in Apple Music in Android first.");
+            await RunAdb(token, true, "-s", serial, "shell", "input", "keyevent",
+                step > 0 ? "KEYCODE_VOLUME_UP" : "KEYCODE_VOLUME_DOWN");
+            await Task.Delay(200, token);
+        }
+        return ParseVolume(await Query(token, "-s", serial, "shell", "cmd", "media_session",
+            "volume", "--stream", "3", "--get"));
+    }
+
     internal static async Task<int> Command(string[] args)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromMinutes(8));

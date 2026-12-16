@@ -188,10 +188,11 @@ and playback controls. The Android app handles its own account, quality
 settings and downloads. Apple may decline sign-in or protected playback
 on an emulator. The normal Firefox player works independently.
 
-**Known sign-in issue** — On the basic Android 15 image, the tested
-7.1.0 beta returned to the app without signing in after the account
-form was submitted. If that happens, use Girlie’s normal **Sign in**
-button for streaming. The separate loader test cannot fix sign-in.
+**Choose the Google Play image.** In testing, Apple Music 7.1.0 beta
+returned to the app without signing in on the basic Android 15 image.
+The same package opened the subscriber’s library on the Google Play
+image below. If sign-in still fails, Girlie’s normal **Sign in** button
+remains available for streaming. The separate loader test cannot fix sign-in.
 
 ### Set up the test device
 
@@ -232,6 +233,12 @@ images does not carry over account data or downloads.
 2. In Girlie, choose **… → Open in Apple Music for Android** on a
    catalog song. The Android controls on **Downloads** send previous,
    play/pause and next when Apple Music is the only media session.
+   If songs sound quieter than other desktop apps, click the **speaker**
+   beside those controls. Use **Quieter** or **Louder** while music
+   plays with Apple Music in the foreground in Android. The buttons
+   adjust the virtual device by one step and leave Linux volume alone.
+   On the tested image, 5/15 reduced the signal by 33 dB and 15/15
+   applied no additional attenuation. Start low and adjust gradually.
 3. In Android, choose **Settings → Audio Quality → Lossless Audio** and
    select the [streaming and download quality](https://support.apple.com/en-us/118295).
    The app’s setting cannot guarantee bit-perfect output through the

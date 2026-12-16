@@ -26,10 +26,45 @@ internal sealed partial class MainWindow
         var actions = Row(4,
             Btn("", () => AndroidControl("previous"), "previous", hint: "Previous in Android"),
             Btn("", () => AndroidControl("play-pause"), "play", hint: "Play or pause in Android"),
-            Btn("", () => AndroidControl("next"), "next", hint: "Next in Android"));
+            Btn("", () => AndroidControl("next"), "next", hint: "Next in Android"),
+            Btn("", AndroidVolume, "volume", hint: "Android media volume"));
         return Card(Line("*,Auto,Auto", Col(3, Txt("Apple Music for Android", 16, bold: true),
-            PageNote("Find offline songs in Library → Downloaded inside Apple Music.", size: 13)),
+            PageNote("Offline songs are in Android’s Library → Downloaded.", size: 13)),
             actions, Btn("Open app", () => OpenAndroid(), "music", true)), "#0effffff", 14);
+    }
+
+    private void AndroidVolume()
+    {
+        var value = Txt("Checking…", 18, Accent, true);
+        var level = new ProgressBar { Height = 6, Foreground = Ink(Accent) };
+        Button lower = null!, raise = null!;
+        lower = Btn("Quieter", () => Adjust(-1));
+        raise = Btn("Louder", () => Adjust(1));
+        var body = Col(14, Txt("Android media volume", 20, bold: true),
+            PageNote("Play a song with Apple Music open in Android. Changes here leave Linux and headphone volume alone.", size: 14),
+            level, Line("*,Auto,Auto", value, lower, raise),
+            Line("*,Auto", new Border(), Btn("Done", CloseDialog, primary: true)));
+        Dialog(body, 440);
+        Adjust(0);
+
+        async void Adjust(int step)
+        {
+            lower.IsEnabled = raise.IsEnabled = false;
+            try
+            {
+                var (current, max) = await AndroidPlayer.MediaVolumeAsync(step, androidLifetime.Token);
+                value.Text = $"{current} / {max}";
+                level.Maximum = max;
+                level.Value = current;
+                lower.IsEnabled = current > 0;
+                raise.IsEnabled = current < max;
+            }
+            catch (Exception)
+            {
+                value.Text = "Unavailable";
+                if (!closing) Toast("Start a song in Apple Music on Android and try again.");
+            }
+        }
     }
 
     private async void PickAndroidPackage()

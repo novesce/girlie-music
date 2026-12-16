@@ -30,6 +30,14 @@ internal static class AndroidPlayerTests
             !AndroidPlayer.IsProfile(name, path + "KO"), "name and path must both match");
         const string session = "Sessions:\n  tag=androidx.media3.session.id.com.apple.android.music, package=com.apple.android.music\n";
         Check(AndroidPlayer.MusicOnly(session), "single Apple Music session");
+        Check(AndroidPlayer.ParseVolume("[V] Connecting to AudioService\r\n[V] volume is 5 in range [0..15]\r\n") == (5, 15)
+            && AndroidPlayer.ParseVolume("volume is 0 in range [0..15]") == (0, 15)
+            && AndroidPlayer.ParseVolume("volume is 15 in range [0..15]") == (15, 15), "guest media volume");
+        foreach (var bad in new[] { "", "volume is 8 in range [0..7]", "volume is 0 in range [0..0]", "volume is -2 in range [0..15]" })
+        {
+            try { AndroidPlayer.ParseVolume(bad); throw new Exception("Invalid Android volume accepted."); }
+            catch (IOException) { }
+        }
         Check(!AndroidPlayer.MusicOnly(session + "tag=game, package=com.example.game") &&
             !AndroidPlayer.MusicOnly("Sessions:\n") && !AndroidPlayer.MusicOnly(session.Trim() + ".other"),
             "never control another session");

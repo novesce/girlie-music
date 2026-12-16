@@ -71,9 +71,19 @@ was left alone. On the basic Android 15 image, an account sign-in attempt
 returned to the app without completing authentication. On the Google
 Play Android 15 image (revision 9), the installed desktop launcher
 created a separate profile, installed the same three splits and opened
-Apple Music. Its sign-in form loaded from Settings. Both images shipped
-WebView 124.0.6367.219. These checks do not establish lossless streaming
-or offline playback with a subscription.
+Apple Music. The subscriber confirmed their library appeared after
+sign-in. Both images shipped WebView 124.0.6367.219. The different
+outcomes do not establish which system component affected sign-in.
+
+During a live test, the Android player reported a paused position of
+104.6 seconds and resumed playback there. The listener confirmed audio
+after Bluetooth reconnected. Android's media mixer reported −33 dB at
+5/15 and 0 dB at 15/15. After a gradual increase, a simultaneous
+sample of the emulator and the Linux output sink input showed RMS
+levels within 0.1 dB. This describes the signal at that point in the
+audio path. It does not establish equal perceived loudness on different
+tracks, the subscription codec, or offline playback. The volume dialog
+was also tested against a simulated ADB service at 1060 × 700.
 
 An accepted link does not prove playback. To test a subscription, check
 that the Android library shows your music, play a song past 90 seconds
