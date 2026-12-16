@@ -20,7 +20,7 @@ while you use the desktop app.
 | Send audio to a speaker | Open **Audio output** with **Ctrl+Shift+O** for [AirPlay and Google Cast](#network-speakers). |
 | Edit timed lyrics | **Ctrl+Alt+Y** opens the [lyric editor](#lyrics-playlists-and-statistics). |
 | Share a listening history | Connect [Last.fm](#lastfm) and choose what to share. |
-| Add commands | Manage [plugins](#command-plugins) with **Ctrl+Shift+X**. |
+| Add commands | Manage [Girlie plugins](#command-plugins) with **Ctrl+Shift+X** or [Cider plugins](#cider-plugins) with **Ctrl+Alt+X**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
 **No developer account is needed.** Girlie uses its own hidden Firefox
@@ -451,9 +451,54 @@ credits or a song link with the current time, and can search for the
 artist or album.
 
 Choose **Save example** to get an editable JSON file. Change the name and
-ID, edit the commands, then use **Import plugin** to review and enable it.
-See the [format and examples](assets/plugins/README.md). Girlie accepts
-its own command format. Cider plugins and executable scripts cannot run.
+ID, edit the commands, then use **Import JSON** to review and enable it.
+See the [format and examples](assets/plugins/README.md).
+
+### Cider plugins
+
+Girlie runs a subset of Cider’s PluginKit directly. You can use menu
+commands, playback controls, settings, some immersive layouts and
+visualizers without installing Cider. Plugins that need Electron, Node.js,
+online services, Cider’s full interface or its audio engine may work only
+partly or fail to load.
+
+To run JavaScript plugins, use a local X11 or XWayland session with
+unprivileged user namespaces available. Install the optional runtime
+for your distribution.
+
+| Distribution | Command |
+| --- | --- |
+| Arch Linux / CachyOS | `sudo pacman -S --needed webkitgtk-6.0 bubblewrap` |
+| Debian / Ubuntu | `sudo apt install libwebkitgtk-6.0-4 bubblewrap` |
+
+1. Press **Ctrl+Alt+X** or open **Music tools → Plugins → Cider plugins**.
+   Use **Import ZIP** for a built [Marketplace](https://marketplace.cider.sh/plugins)
+   package (up to 40 MiB) or **Open folder** for a manifest and bundled
+   JavaScript.
+   Try the [Phrase tools example](examples/cider) from this checkout.
+2. Review the package and choose **Install**. It stays stopped until you
+   choose permissions and press **Run plugin**. For **Replay 12 seconds**,
+   allow playback control and start a seekable song.
+3. Press **Ctrl+Shift+P** to find the command, or use **Commands** in the
+   plugin manager. Closing the window leaves the plugin running. Choose
+   **Stop** or quit Girlie to end the session. Up to three plugins can
+   run at once.
+
+Only run plugins you trust. Package authors are self-reported. Each plugin
+runs in a separate offline WebKitGTK process isolated by Bubblewrap. It
+receives player status and, for eligible catalog songs, track details,
+artwork and saved timed lyrics. Girlie keeps the signed-in Firefox session
+separate. The plugin window shares your X display. Keep passwords out of
+plugin windows.
+Playback permission allows automatic actions. Spectrum sharing sends 28
+frequency levels from an active studio effect, without raw audio. Girlie
+asks before copying plugin text or applying a WAV effect.
+
+For an effects pack, use **Browse WAV effects** after installation to
+import a stereo impulse up to four seconds long without running the code.
+You can install up to 12 packages. Each plugin
+has 32 KiB for settings. Removing it deletes those settings and keeps
+imported effects.
 
 ### Listening room
 
@@ -621,6 +666,7 @@ names and mappings without downloading audio.
 | Edit lyrics, open immersive lyrics | Ctrl+Alt+Y, Ctrl+Shift+U |
 | Mark a phrase, loop to here, clear loop | Ctrl+F7, Ctrl+F8, Ctrl+F9 |
 | Last.fm, manage plugins | Ctrl+Shift+F, Ctrl+Shift+X |
+| Cider plugins | Ctrl+Alt+X |
 | Listening room | Ctrl+Shift+R |
 | Set up Apple Music API, edit Apple playlists | Ctrl+Shift+K, Ctrl+Shift+N |
 | Play or pause | Space |
@@ -647,10 +693,20 @@ reassign it. Press **Esc** to cancel. **Profiles** save appearance,
 playback preferences and shortcuts while leaving your Apple session,
 preview choice and Discord settings alone.
 
-In **Preferences → Appearance**, adjust sidebar opacity or turn on
-**Reduce motion** to disable page transitions. Export a theme as JSON
-to share the accent, scale, sidebar, featured banner and row density.
-Importing a theme leaves your accounts, shortcuts and music folders alone.
+In **Preferences → Appearance**, choose **Customize** next to **Window and
+text colors**. Start with Default, Midnight, Ocean, Forest, Paper or Retro.
+Select a swatch for the accent, window, sidebar, panels,
+player, text or muted text. Enter a hex color such as `#FFADD3` or use the
+RGB sliders. The preview adjusts low-contrast combinations for readability.
+**Apply colors** saves your original picks. **Esc** discards the draft.
+
+Turn on **Window translucency** to adjust background opacity from 55% to
+100% while keeping text and artwork opaque. Blur depends on your desktop
+compositor. Girlie uses a solid background if transparency is unavailable.
+**Sidebar opacity** is separate. **Reduce motion** disables page transitions.
+Export a theme as JSON to share colors, translucency, scale, sidebar,
+featured banner and row density. Importing a theme leaves your accounts,
+shortcuts and music folders alone.
 
 The mini player stays on top and includes volume and the same favorite heart.
 Click the current song title to inspect the source. For local playback,

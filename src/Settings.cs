@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Text.Json.Nodes;
 using System.Text.Json;
-using Avalonia.Media;
 
 namespace GirlieMusic;
 
@@ -12,7 +11,10 @@ internal static class Settings
     public static JsonObject Defaults() => new()
     {
         ["market"] = "th",
-        ["accent"] = "#ffadd3",
+        ["accent"] = ThemeColors.Pink,
+        ["themeColors"] = JsonSerializer.SerializeToNode(ThemeColors.Default, ThemePreset.Options),
+        ["translucent"] = false,
+        ["windowOpacity"] = ThemePreset.DefaultOpacity,
         ["level"] = .7,
         ["impulse"] = "",
         ["scalePercent"] = 100,
@@ -35,12 +37,6 @@ internal static class Settings
         ["discordArt"] = true,
         ["discordId"] = "1582405750058254399"
     };
-    public static string Accent(string raw)
-    {
-        if (!Color.TryParse(raw, out var color)) return "#ffadd3";
-        var hsl = color.ToHsl();
-        return hsl.L >= .68 ? raw : new HslColor(1, hsl.H, hsl.S, .72).ToRgb().ToString();
-    }
     public static JsonObject Read()
     {
         var settings = Defaults();

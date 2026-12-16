@@ -47,7 +47,7 @@ internal sealed partial class MainWindow
         var toggle = Btn("", Toggle, "play", hint: "Play");
         var clock = Txt("", 14, Accent, true);
         clock.TextAlignment = TextAlignment.Center;
-        var progress = new ProgressBar { Height = 4, Foreground = Ink(Accent), Background = Ink("#38ffffff") };
+        var progress = new ProgressBar { Height = 4, Foreground = Ink(Accent), Background = OverlayInk(0x38) };
         AutomationProperties.SetName(progress, "Song progress");
         var translations = StyledToggle("Show companion lines", true);
         var options = Line("*,Auto", Txt("Companion lines", 14), translations);
@@ -62,7 +62,7 @@ internal sealed partial class MainWindow
         album.VerticalAlignment = VerticalAlignment.Center;
         var lyrics = new Grid { RowDefinitions = new("*,*,2.25*,*,*"), ClipToBounds = true };
         var display = Card(lyrics, padding: 12);
-        display.Background = PageGradient("#302b38", "#211e27");
+        if (colors == ThemeColors.Default) display.Background = PageGradient("#302b38", "#211e27");
         var stage = Line("220,*", album, display);
         stage.ColumnSpacing = 30;
         display.VerticalAlignment = VerticalAlignment.Stretch;
@@ -110,7 +110,7 @@ internal sealed partial class MainWindow
                 cue.Padding = new(12, 6);
                 cue.HorizontalAlignment = cue.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 cue.Content = content;
-                if (selected) cue.Background = Ink("#0fffffff");
+                if (selected) cue.Background = OverlayInk(0x0f);
                 Grid.SetRow(cue, row);
                 lyrics.Children.Add(cue);
             }

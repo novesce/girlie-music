@@ -100,7 +100,7 @@ internal sealed partial class MainWindow
                 dirty ? "Save and refresh to apply your changes." :
                 count == 0 ? "No matching sources yet." :
                 count == 1 ? "1 source ready" : $"{count:N0} sources ready";
-            status.Foreground = Ink(sourceError != "" ? "#ffb3b9" : !busy && !dirty && count > 0 ? "#92e6bf" : "#c4b7ce");
+            status.Foreground = ContentInk(sourceError != "" ? "#ffb3b9" : !busy && !dirty && count > 0 ? "#92e6bf" : "#c4b7ce");
         }
 
         async void Browse(bool directory)

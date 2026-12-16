@@ -198,8 +198,8 @@ internal sealed partial class MainWindow
         {
             bool active = id != "" && id == TextOf(current, "id");
             number.Text = active && playing ? "▮▮" : $"{index + 1:D2}";
-            name.Foreground = Ink(active ? Accent : "#f9f4ff"); number.Foreground = Ink(active ? Accent : "#a798b3");
-            row.Background = active ? Ink("#13ffffff") : Brushes.Transparent;
+            name.Foreground = ContentInk(active ? Accent : "#f9f4ff"); number.Foreground = ContentInk(active ? Accent : "#a798b3");
+            row.Background = active ? OverlayInk(0x13) : Brushes.Transparent;
         });
         return row;
     }

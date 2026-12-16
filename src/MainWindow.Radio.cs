@@ -84,8 +84,9 @@ internal sealed partial class MainWindow
         art.Background = PageGradient(from, to);
         string name = title.Replace("Apple Music ", "").Replace("Apple Música ", "");
         var label = DisplayText(name, 44);
+        label.Foreground = Brushes.White;
         label.HorizontalAlignment = HorizontalAlignment.Center;
-        art.Child = Col(4, Icon("radio", 27, "#ffffff"), label);
+        art.Child = Col(4, Icon("radio", 27, "#ffffff", fixedColor: true), label);
         art.Child.VerticalAlignment = VerticalAlignment.Center;
         art.SizeChanged += (_, e) =>
         {
@@ -93,7 +94,7 @@ internal sealed partial class MainWindow
         };
         var state = Caption("Live", Accent);
         var artist = Txt("", 13, "#cbc6d2");
-        var transport = new Border { Width = 34, Height = 34, Background = Ink("#19ffffff"), CornerRadius = new(17) };
+        var transport = new Border { Width = 34, Height = 34, Background = OverlayInk(0x19), CornerRadius = new(17) };
         var byline = Txt(title, 16, bold: true);
         var button = Btn("", () => PlayStation(station));
         button.Content = Col(10, art, Line("*,Auto", Col(3, byline, Line("Auto,*", state, artist)), transport));
@@ -108,7 +109,7 @@ internal sealed partial class MainWindow
             byline.Text = TextOf(song, "title", title);
             artist.Text = TextOf(song, "artist");
             state.Text = active ? apple.Loading ? "TUNING IN…" : playing ? "ON AIR" : "PAUSED" : "LIVE";
-            byline.Foreground = Ink(active ? Accent : "#f8f4fb");
+            byline.Foreground = ContentInk(active ? Accent : "#f8f4fb");
             transport.Child = Icon(pause ? "pause" : "play", 17, active ? Accent : "#ffffff");
             string hint = (pause ? "Pause " : "Play ") + title;
             if (song != null) hint += $" · {byline.Text} · {artist.Text}";

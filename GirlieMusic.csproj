@@ -14,6 +14,7 @@
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="3" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="src/Apple/*.js" />
+    <EmbeddedResource Include="src/Cider/*.js" />
     <EmbeddedResource Include="assets/girlie-music.png" />
     <EmbeddedResource Include="assets/plugins/*.json" />
     <PackageReference Include="Sharpcaster" Version="3.0.0" />

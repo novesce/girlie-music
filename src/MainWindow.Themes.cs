@@ -5,6 +5,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.Styling;
 
 namespace GirlieMusic;
 
@@ -12,8 +13,92 @@ internal sealed partial class MainWindow
 {
     // Adjust only the fill. Labels, icons and focus outlines stay fully opaque.
     private int SidebarOpacity => (int)Math.Clamp(Math.Round(Num(prefs, "sidebarOpacity", 50)), 0, 100);
-    private IBrush SidebarBrush() => new SolidColorBrush(Color.FromArgb(
-        (byte)Math.Round(SidebarOpacity * 255d / 100), 0x2a, 0x28, 0x31));
+    private ThemeColors colors = ThemeColors.Default;
+    private bool Translucent => Flag(prefs, "translucent");
+    private int WindowFill => (int)Math.Clamp(Math.Round(Num(prefs, "windowOpacity", ThemePreset.DefaultOpacity)),
+        ThemePreset.MinimumOpacity, 100);
+    private bool CanBlend => ActualTransparencyLevel != WindowTransparencyLevel.None;
+    private event Action? BackdropChanged;
+
+    private static IBrush Tint(string hex, int percent)
+    {
+        var c = Color.Parse(hex);
+        return new SolidColorBrush(Color.FromArgb((byte)Math.Round(percent * 255d / 100), c.R, c.G, c.B));
+    }
+
+    private IBrush SidebarBrush() => Tint(colors.Sidebar, SidebarOpacity);
+
+    private void ApplyWindowTheme()
+    {
+        colors = ThemeColors.Read(prefs).Readable();
+        Accent = colors.ReadableAccent(TextOf(prefs, "accent"));
+        RequestedThemeVariant = colors.Light ? ThemeVariant.Light : ThemeVariant.Dark;
+        Foreground = Ink(colors.Text);
+        banner.Background = Ink(colors == ThemeColors.Default ? "#f527252d" : colors.Panel);
+        TransparencyBackgroundFallback = Ink(colors.Background);
+        Background = Translucent ? Brushes.Transparent : Ink(colors.Background);
+        if (TransparencyLevelHint.Count == 0 || TransparencyLevelHint[0] !=
+            (Translucent ? WindowTransparencyLevel.Blur : WindowTransparencyLevel.None))
+            TransparencyLevelHint = Translucent
+                ? [WindowTransparencyLevel.Blur, WindowTransparencyLevel.Transparent]
+                : [WindowTransparencyLevel.None];
+        UpdateBackdrop();
+    }
+
+    private void UpdateBackdrop()
+    {
+        frame.Background = Tint(colors.Background, Translucent && CanBlend ? WindowFill : 100);
+        BackdropChanged?.Invoke();
+    }
+
+    private Control TranslucencyControls()
+    {
+        var toggle = StyledToggle("Window translucency", Translucent);
+        var value = Txt($"{WindowFill}%", 14, Accent);
+        value.Width = 48;
+        value.TextAlignment = TextAlignment.Right;
+        var slider = DeckSlider("Window opacity");
+        slider.Maximum = 100;
+        slider.Minimum = ThemePreset.MinimumOpacity;
+        slider.TickFrequency = slider.SmallChange = 1;
+        slider.IsSnapToTickEnabled = true;
+        slider.Value = WindowFill;
+        slider.Margin = new Thickness(0);
+        var row = Line("*,1.3*,Auto", Txt("Window opacity"), slider, value);
+        var note = PageNote("", size: 13);
+        void Refresh()
+        {
+            note.IsVisible = row.IsVisible = Translucent;
+            slider.IsEnabled = CanBlend;
+            note.Text = CanBlend ? "Only the background fades. Text and artwork stay opaque."
+                : "This desktop is using a solid background. Enable compositing to see translucency.";
+        }
+        var section = Col(4, Line("*,Auto", Txt("Window translucency"), toggle), row, note);
+        section.Loaded += (_, _) => { BackdropChanged += Refresh; Refresh(); };
+        section.Unloaded += (_, _) => BackdropChanged -= Refresh;
+        Refresh();
+        toggle.IsCheckedChanged += (_, _) =>
+        {
+            prefs["translucent"] = toggle.IsChecked == true;
+            ApplyWindowTheme();
+            SaveSettings();
+        };
+        var save = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        save.Tick += (_, _) =>
+        {
+            save.Stop();
+            if (!closing) SaveSettings();
+        };
+        slider.ValueChanged += (_, _) =>
+        {
+            prefs["windowOpacity"] = (int)Math.Round(slider.Value);
+            value.Text = $"{WindowFill}%";
+            UpdateBackdrop();
+            save.Stop();
+            save.Start();
+        };
+        return section;
+    }
 
     private Control SidebarOpacityRow()
     {

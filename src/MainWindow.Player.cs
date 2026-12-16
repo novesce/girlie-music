@@ -333,7 +333,7 @@ internal sealed partial class MainWindow
                 cover.CornerRadius = new(1);
                 if (TextOf(song, "artwork") == "")
                 {
-                    cover.Background = Ink("#12ffffff");
+                    cover.Background = OverlayInk(0x12);
                     cover.Child = Icon("music", mini ? 22 : 27, Accent);
                 }
             }
@@ -391,13 +391,13 @@ internal sealed partial class MainWindow
         button.MinWidth = button.MinHeight = 0;
         button.Padding = new(0);
         button.CornerRadius = new(size / 2);
-        button.BorderBrush = Ink(main ? Accent : "#c2bec9");
+        button.BorderBrush = ContentInk(main ? Accent : "#c2bec9");
         button.BorderThickness = new(main ? 2 : 1.5);
         button.Content = Icon(glyph, main ? 21 : 16, main ? Accent : "#faf8fc");
-        button.Resources["ButtonBackgroundPointerOver"] = Ink("#20ffffff");
-        button.Resources["ButtonBackgroundPressed"] = Ink("#35ffffff");
+        button.Resources["ButtonBackgroundPointerOver"] = OverlayInk(0x20);
+        button.Resources["ButtonBackgroundPressed"] = OverlayInk(0x35);
         button.Resources["ButtonBorderBrushPointerOver"] = Ink(Accent);
-        button.Resources["ButtonBorderBrushPressed"] = Brushes.White;
+        button.Resources["ButtonBorderBrushPressed"] = colors.Light ? Ink(colors.Text) : Brushes.White;
         return button;
     }
     private Slider DeckSlider(string label, double value = 0)
@@ -415,7 +415,7 @@ internal sealed partial class MainWindow
         slider.Resources["SliderTrackValueFillPointerOver"] = Ink(Accent);
         slider.Resources["SliderTrackValueFillPressed"] = Ink(Accent);
         slider.Resources["SliderThumbBackground"] = Ink(Accent);
-        slider.Resources["SliderThumbBackgroundPointerOver"] = Brushes.White;
+        slider.Resources["SliderThumbBackgroundPointerOver"] = colors.Light ? Ink(colors.Text) : Brushes.White;
         slider.Resources["SliderThumbBackgroundPressed"] = Ink(Accent);
         slider.Resources["SliderTrackFill"] = Ink("#56515e");
         slider.Resources["SliderTrackFillDisabled"] = Ink("#48444e");
@@ -441,7 +441,7 @@ internal sealed partial class MainWindow
         {
             var btn = Btn("", () => Command(name), name, hint: hint);
             btn.Content = Icon(name, 18, enabled ? Accent : "#c5c1ca");
-            if (enabled) btn.Background = Ink("#11ffffff");
+            if (enabled) btn.Background = OverlayInk(0x11);
             return btn;
         }
         elapsed = Txt("0:00", 12, "#dedbe3"); remaining = Txt("0:00", 12, "#bab6c3");
@@ -471,7 +471,7 @@ internal sealed partial class MainWindow
         tools.Children.Add(Btn("", Mini, "mini", hint: mini ? "Full player" : "Mini player"));
         tools.HorizontalAlignment = HorizontalAlignment.Right;
         var rose = Color.Parse(Accent);
-        footer.Background = new LinearGradientBrush
+        footer.Background = colors != ThemeColors.Default ? Ink(colors.Player) : new LinearGradientBrush
         {
             StartPoint = RelativePoint.TopLeft, EndPoint = new RelativePoint(1, .5, RelativeUnit.Relative),
             GradientStops = [
@@ -481,7 +481,7 @@ internal sealed partial class MainWindow
             ]
         };
         footer.Padding = new(mini ? 14 : 32, 8);
-        footer.BorderBrush = Ink("#24ffffff"); footer.BorderThickness = new(0, 1, 0, 0);
+        footer.BorderBrush = OverlayInk(0x24); footer.BorderThickness = new(0, 1, 0, 0);
         var columns = radioDeck ? (mini ? "*,Auto,Auto" : "36*,28*,36*") : (mini ? "1*,1.25*,Auto" : "30*,40*,30*");
         footer.Child = Line(columns, now, transport, tools);
     }

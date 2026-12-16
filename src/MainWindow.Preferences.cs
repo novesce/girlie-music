@@ -45,7 +45,7 @@ internal sealed partial class MainWindow
         return new ScrollViewer { Content = Col(20, heading, columns), Padding = new Thickness(0, 0, 12, 20) };
     }
 
-    private static Border PreferenceRule() => new() { Background = Ink("#12ffffff"), Height = 1 };
+    private Border PreferenceRule() => new() { Background = OverlayInk(colors.Light ? (byte)0x22 : (byte)0x12), Height = 1 };
     private Border PreferenceCard(string title, string glyph, params Control[] controls)
     {
         var heading = Row(11, Icon(glyph, 21, Accent), DisplayText(title, 26));
@@ -54,7 +54,7 @@ internal sealed partial class MainWindow
         card.VerticalAlignment = VerticalAlignment.Top;
         card.CornerRadius = new CornerRadius(4);
         card.BorderThickness = new Thickness(1);
-        card.BorderBrush = Ink("#19ffffff");
+        card.BorderBrush = OverlayInk(0x19);
         return card;
     }
 
@@ -71,8 +71,8 @@ internal sealed partial class MainWindow
         };
         toggle.Resources["ToggleSwitchFillOn"] = Ink(Accent);
         toggle.Resources["ToggleSwitchFillOnPointerOver"] = Ink(Accent);
-        toggle.Resources["ToggleSwitchKnobFillOn"] = Ink("#151116");
-        toggle.Resources["ToggleSwitchKnobFillOnPointerOver"] = Ink("#151116");
+        toggle.Resources["ToggleSwitchKnobFillOn"] = Ink(ThemeColors.On(Accent));
+        toggle.Resources["ToggleSwitchKnobFillOnPointerOver"] = Ink(ThemeColors.On(Accent));
         AutomationProperties.SetName(toggle, title);
         return toggle;
     }
@@ -118,7 +118,7 @@ internal sealed partial class MainWindow
             swatch.HorizontalContentAlignment = HorizontalAlignment.Center;
             swatch.Background = Ink(color);
             swatch.CornerRadius = new CornerRadius(3);
-            swatch.Content = string.Equals(hex.Text, color, StringComparison.OrdinalIgnoreCase) ? Icon("check", 16, "#291d2c") : null;
+            swatch.Content = string.Equals(hex.Text, color, StringComparison.OrdinalIgnoreCase) ? Icon("check", 16, ThemeColors.On(color), fixedColor: true) : null;
             swatch.Resources["ButtonBackgroundPointerOver"] = Ink(color);
             swatch.Resources["ButtonBorderBrushPointerOver"] = Brushes.White;
             swatch.BorderThickness = new Thickness(1);
@@ -145,6 +145,8 @@ internal sealed partial class MainWindow
             PreferenceRule(),
             Line("*,Auto,Auto", Txt("Accent color"), swatches, Row(5, hex,
                 Btn("", () => Select(hex.Text ?? ""), "check", hint: "Apply custom color"))),
+            Line("*,Auto", Txt("Window and text colors"), Btn("Customize", EditColors, "sparkle")),
+            PreferenceRule(), TranslucencyControls(),
             PreferenceRule(), Line("*,Auto", Txt("Interface scale"), scale),
             PreferenceRule(), OptionRow("reduceMotion", "Reduce motion", false),
             PreferenceRule(), OptionRow("compact", "Compact song rows", false),
@@ -207,7 +209,7 @@ internal sealed partial class MainWindow
             share.IsEnabled = valid;
             message.Text = !valid && value != "" ? "Enter all 17–20 digits of the Application ID." :
                 "Use the public ID only. Keep tokens and client secrets private.";
-            message.Foreground = Ink(!valid && value != "" ? "#ffbcab" : "#bfb5c9");
+            message.Foreground = ContentInk(!valid && value != "" ? "#ffbcab" : "#bfb5c9");
         }
         Validate();
         id.TextChanged += (_, _) => Validate();
@@ -236,7 +238,7 @@ internal sealed partial class MainWindow
     }
 
     // A listening profile never changes account, Discord or preview settings.
-    private static readonly string[] ProfileFields = ["accent", "scalePercent", "showHero", "showSide", "sidebarOpacity", "compact", "reduceMotion",
+    private static readonly string[] ProfileFields = ["accent", "themeColors", "translucent", "windowOpacity", "scalePercent", "showHero", "showSide", "sidebarOpacity", "compact", "reduceMotion",
         "autoplay", "historyEnabled", "rememberVolume", "keys"];
 
     private void ProfileDialog()
@@ -271,7 +273,14 @@ internal sealed partial class MainWindow
             {
                 foreach (var key in ProfileFields)
                 {
-                    if (saved[key] is not { } value) continue;
+                    if (saved[key] is not { } value)
+                    {
+                        // An older profile represents the original solid appearance.
+                        if (key == "themeColors") ThemeColors.Default.Save(prefs);
+                        if (key == "translucent") prefs[key] = false;
+                        if (key == "windowOpacity") prefs[key] = ThemePreset.DefaultOpacity;
+                        continue;
+                    }
                     if (key == "keys" && value is JsonValue legacy && legacy.TryGetValue<string>(out var json))
                     {
                         // Earlier releases encoded the shortcut table as a string.
@@ -336,9 +345,9 @@ internal sealed partial class MainWindow
             void Update()
             {
                 key.Content = Label(KeyFor(id));
-                key.Background = Ink("#10ffffff");
-                key.BorderBrush = Ink("#21ffffff");
-                key.Foreground = Ink("#eae6ed");
+                key.Background = OverlayInk(0x10);
+                key.BorderBrush = OverlayInk(0x21);
+                key.Foreground = ContentInk("#eae6ed");
                 reset.IsEnabled = KeyFor(id) != command.Key;
                 labels[index] = (command.Name + " " + Label(KeyFor(id)), row);
             }
@@ -377,8 +386,8 @@ internal sealed partial class MainWindow
                 key.Focus();
                 recordShortcut = Capture;
                 key.Content = "Press keys…";
-                key.Background = Ink("#18ffffff");
-                key.BorderBrush = key.Foreground = Ink(Accent);
+                key.Background = OverlayInk(0x18);
+                key.BorderBrush = key.Foreground = ContentInk(Accent);
             };
             key.LostFocus += (_, _) => { if (recordShortcut == Capture) Capture(null); };
             key.DetachedFromVisualTree += (_, _) => { if (recordShortcut == Capture) recordShortcut = null; };

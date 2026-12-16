@@ -13,6 +13,7 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args) => args switch
     {
+        ["--cider-worker"] => CiderWorker.MainLoop(),
         ["--install-gecko"] => InstallGecko(),
         ["--scheduled-gecko"] => GeckoSchedule.Enabled && GeckoInstaller.InstalledBuild != null ? InstallGecko() : 0,
         ["--monthly-gecko", "on" or "off"] => SetSchedule(args[1] == "on"),

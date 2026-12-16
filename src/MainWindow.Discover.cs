@@ -100,7 +100,7 @@ internal sealed partial class MainWindow
             if (e.NewSize.Width > 0 && Math.Abs(art.Height - e.NewSize.Width) >= .5)
                 art.Height = e.NewSize.Width;
         };
-        var shade = new Border { Background = Ink("#65000000"), IsVisible = false, Child = Icon("play", 34, "#ffffff") };
+        var shade = new Border { Background = Ink("#65000000"), IsVisible = false, Child = Icon("play", 34, "#ffffff", fixedColor: true) };
         var button = Btn("", () => PlayFrom(songs, index));
         button.Height = double.NaN;
         button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -135,17 +135,19 @@ internal sealed partial class MainWindow
 
         // Fade the left edge into the type area. The angled bands echo the
         // three strokes of the wordmark and stay proportional at any size.
+        Color Veil(string original, string alpha) => Color.Parse(colors == ThemeColors.Default
+            ? original : "#" + alpha + colors.Panel[1..]);
         var veil = new Border
         {
             Background = new LinearGradientBrush
             {
                 StartPoint = RelativePoint.TopLeft, EndPoint = new RelativePoint(1, 0, RelativeUnit.Relative),
                 GradientStops = [
-                    new GradientStop(Color.Parse("#17121c"), 0),
-                    new GradientStop(Color.Parse("#241626"), .37),
-                    new GradientStop(Color.Parse("#e1211423"), .46),
-                    new GradientStop(Color.Parse("#68130819"), .62),
-                    new GradientStop(Color.Parse("#00100818"), .83)
+                    new GradientStop(Veil("#17121c", "ff"), 0),
+                    new GradientStop(Veil("#241626", "ff"), .37),
+                    new GradientStop(Veil("#e1211423", "ef"), .46),
+                    new GradientStop(Veil("#68130819", "68"), .62),
+                    new GradientStop(Veil("#00100818", "00"), .83)
                 ]
             }
         };
@@ -191,7 +193,7 @@ internal sealed partial class MainWindow
                 Txt($"{index + 1:D2}  /  {count:D2}", 12, "#ffffff", true),
                 Btn("", () => change(1), "right", hint: "Next feature"));
             var glass = Card(cycle, "#b5110e17", 1);
-            glass.BorderBrush = Ink("#47ffffff"); glass.BorderThickness = new(1);
+            glass.BorderBrush = OverlayInk(0x47); glass.BorderThickness = new(1);
             glass.VerticalAlignment = VerticalAlignment.Bottom;
             glass.HorizontalAlignment = HorizontalAlignment.Right;
             glass.Margin = new(0, 0, 29, 20);

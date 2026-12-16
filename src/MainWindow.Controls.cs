@@ -50,11 +50,32 @@ internal sealed partial class MainWindow
         return grid;
     }
 
+    private IBrush OverlayInk(byte alpha) => new SolidColorBrush(
+        colors.Light ? Color.FromArgb(alpha, 0, 0, 0) : Color.FromArgb(alpha, 255, 255, 255));
+
+    // Existing views use the original palette as semantic text styles.
+    // Preserve those individual shades until a custom palette is applied.
+    private IBrush ContentInk(string role)
+    {
+        if (role == "on-accent")
+            return Ink(Accent == ThemeColors.Pink ? "#30162d" : ThemeColors.On(Accent));
+        if (role == Accent || colors == ThemeColors.Default) return Ink(role);
+        return Ink(role switch
+        {
+            "#92e6bf" => colors.Light ? "#186e47" : role,
+            "#ffb3b9" or "#ffbcab" => colors.Light ? "#af3648" : role,
+            "#ffffff" or "#f8f4fb" or "#f9f4ff" or "#fcf8ff" or "#faf9fb" or "#eee8f4"
+                or "#f6f3fa" or "#faf8fc" or "#e1dce8" or "#e7e3eb" or "#eae6ed" or "#ebe7ee"
+                or "#d3d0d8" or "#f5f2f6" => colors.Text,
+            _ => colors.Muted
+        });
+    }
+
     private TextBlock Txt(string text, double size = 14, string color = "#f8f4fb", bool bold = false) => new()
     {
         Text = text,
         FontSize = size,
-        Foreground = Ink(color),
+        Foreground = ContentInk(color),
         TextTrimming = TextTrimming.CharacterEllipsis,
         FontWeight = bold ? (size >= 21 ? FontWeight.Bold : FontWeight.SemiBold) : FontWeight.Normal,
         LetterSpacing = size > 23 ? -0.7 : 0,
@@ -75,7 +96,7 @@ internal sealed partial class MainWindow
     }
     private Border Card(Control content, string color = "#19181e", double padding = 18) => new()
     {
-        Background = Ink(color),
+        Background = Ink(colors == ThemeColors.Default ? color : colors.Panel),
         CornerRadius = new(4),
         Padding = new(padding),
         Child = content
@@ -87,17 +108,17 @@ internal sealed partial class MainWindow
         MinHeight = 42,
         Padding = new(13, 8),
         VerticalContentAlignment = VerticalAlignment.Center,
-        Background = Ink("#19181e"),
+        Background = Ink(colors.Panel),
         BorderThickness = new(1),
         BorderBrush = Ink("#37353d"),
-        Foreground = Ink("#fcf8ff")
+        Foreground = ContentInk("#fcf8ff")
     };
     private readonly Dictionary<string, Geometry> shapes = [];
-    private new Control Icon(string glyph, double size = 20, string color = "#eee8f4", bool filled = false)
+    private new Control Icon(string glyph, double size = 20, string color = "#eee8f4", bool filled = false, bool fixedColor = false)
     {
         if (!shapes.TryGetValue(glyph, out var shape))
             shapes[glyph] = shape = Geometry.Parse(Paths.GetValueOrDefault(glyph, Paths["music"]));
-        var ink = Ink(color);
+        var ink = fixedColor ? Ink(color) : ContentInk(color);
         var path = new PathShape
         {
             Data = shape,
@@ -118,7 +139,7 @@ internal sealed partial class MainWindow
     }
     private Button Btn(string text, Action click, string glyph = "", bool primary = false, string hint = "")
     {
-        string color = primary ? "#30162d" : "#eee8f4";
+        string color = primary ? "on-accent" : "#eee8f4";
         var content = Row(9);
         if (glyph != "") content.Children.Add(Icon(glyph, 18, color));
         if (text != "") content.Children.Add(Txt(text, 14, color, true));
@@ -130,7 +151,7 @@ internal sealed partial class MainWindow
             Padding = text == "" ? new(8) : new(15, 6),
             MinWidth = 37,
             Background = primary ? Ink(Accent) : Brushes.Transparent,
-            Foreground = Ink(color),
+            Foreground = ContentInk(color),
             BorderThickness = new(0),
             Cursor = Hand,
             VerticalAlignment = VerticalAlignment.Center,
@@ -139,8 +160,8 @@ internal sealed partial class MainWindow
         };
         if (primary)
         {
-            button.Resources["ButtonBackgroundPointerOver"] = Ink("#ffe1f1");
-            button.Resources["ButtonBackgroundPressed"] = Ink("#e5c5df");
+            button.Resources["ButtonBackgroundPointerOver"] = Ink(Accent == ThemeColors.Pink ? "#ffe1f1" : Accent);
+            button.Resources["ButtonBackgroundPressed"] = Ink(Accent == ThemeColors.Pink ? "#e5c5df" : Accent);
         }
         button.Click += (_, e) => { e.Handled = true; click(); };
         AutomationProperties.SetName(button, hint != "" ? hint : text);

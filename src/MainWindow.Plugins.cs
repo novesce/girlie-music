@@ -43,8 +43,8 @@ internal sealed partial class MainWindow
     {
         var panel = Col(14,
             Line("*,Auto", DisplayText("plugins", 32), Btn("", CloseDialog, "close", hint: "Close")),
-            PageNote($"Run commands here or press {KeyFor("commands")} to search. Import a Girlie JSON file to add commands."),
-            Row(8, Btn("Import plugin", ImportPlugin, "open", true), Btn("Save example", ExportExample)));
+            PageNote($"Run commands here or press {KeyFor("commands")} to search. Add Girlie command packs or open the Cider plugin manager."),
+            Row(8, Btn("Cider plugins", OpenCider, "music", true), Btn("Import JSON", ImportPlugin, "open"), Btn("Save example", ExportExample)));
         foreach (var p in Plugins)
         {
             var toggle = StyledToggle("Enable " + p.Name, PluginEnabled(p));

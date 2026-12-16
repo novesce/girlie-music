@@ -151,7 +151,7 @@ internal sealed partial class MainWindow
             var saved = savedTracks.GetValueOrDefault(id);
             busy.IsVisible = downloading && id == downloadId;
             status.Text = saved != null ? "SAVED OFFLINE" : busy.IsVisible ? downloadStage.ToUpperInvariant() : "DOWNLOADS";
-            status.Foreground = Ink(saved == null ? Accent : "#92e6bf");
+            status.Foreground = ContentInk(saved == null ? Accent : "#92e6bf");
             actions.IsVisible = saved != null;
             message.IsVisible = saved == null && !busy.IsVisible;
             if (saved == null)
@@ -223,7 +223,7 @@ internal sealed partial class MainWindow
             if (!picked && !source.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
                 note.Text = "Paste a direct HTTPS link or choose a local audio file.";
-                note.Foreground = Ink("#ffb3b9");
+                note.Foreground = ContentInk("#ffb3b9");
                 return;
             }
             link.Clear();
@@ -264,8 +264,8 @@ internal sealed partial class MainWindow
         var top = Line("Auto,*,Auto,Auto", Icon("download", 21, Accent), header, percent, sourceButton);
         var form = Card(Col(12, top, source, progress, note), padding: 20);
         form.CornerRadius = new CornerRadius(4);
-        form.Background = PageGradient("#12ffffff", "#0affffff");
-        form.BorderBrush = Ink("#19ffffff");
+        if (colors == ThemeColors.Default) form.Background = PageGradient("#12ffffff", "#0affffff");
+        form.BorderBrush = OverlayInk(0x19);
         form.BorderThickness = new Thickness(1);
         void Update()
         {
@@ -278,7 +278,7 @@ internal sealed partial class MainWindow
             progress.Value = Math.Max(0, downloadProgress);
             note.Text = downloadMessage.Length > 0 ? downloadMessage :
                 "Stream FLAC, ALAC or WAV. Use Sources to match songs with files you can save.";
-            note.Foreground = Ink(downloadMessage.Length == 0 ? "#c2bec7" : downloadError ? "#ffb3b9" : "#92e6bf");
+            note.Foreground = ContentInk(downloadMessage.Length == 0 ? "#c2bec7" : downloadError ? "#ffb3b9" : "#92e6bf");
         }
         form.AttachedToVisualTree += (_, _) => { transferChanged += Update; Update(); };
         form.DetachedFromVisualTree += (_, _) => transferChanged -= Update;
@@ -305,11 +305,11 @@ internal sealed partial class MainWindow
         {
             var current = offline && TextOf(track, "url") == TextOf(localInfo, "url");
             var pause = current && playing;
-            button.Background = current ? Ink("#11ffffff") : Brushes.Transparent;
+            button.Background = current ? OverlayInk(0x11) : Brushes.Transparent;
             mark.BorderBrush = Ink(current ? Accent : "#aaa7b0");
             mark.Child = Icon(pause ? "pause" : "play", 15, current ? Accent : "#f5f2f6");
             mark.Child.HorizontalAlignment = HorizontalAlignment.Center;
-            title.Foreground = Ink(current ? Accent : "#f6f3fa");
+            title.Foreground = ContentInk(current ? Accent : "#f6f3fa");
             AutomationProperties.SetName(button, (pause ? "Pause " : "Play ") + title.Text);
         }
         button.AttachedToVisualTree += (_, _) => { playbackChanged += Update; Update(); };
@@ -343,7 +343,7 @@ internal sealed partial class MainWindow
         foreach (var child in empty.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 5 };
         var section = Line("Auto,*,Auto", DisplayText("saved tracks", 26), count, filter);
-        var head = Col(20, heading, DownloadForm(filter.Clear), Col(10, section, new Border { Height = 1, Background = Ink("#19ffffff") }));
+        var head = Col(20, heading, DownloadForm(filter.Clear), Col(10, section, new Border { Height = 1, Background = OverlayInk(0x19) }));
         var content = new Grid { Children = { tracks, empty } };
         Grid.SetRow(content, 1);
         panel.Children.Add(head);

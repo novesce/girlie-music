@@ -18,7 +18,8 @@ The first command runs the managed suite and builds the release. With
 the environment variable set, the media checks use a private D-Bus
 session and a silent libmpv output. Check the output for skipped codec
 tests if FFmpeg or ffprobe is missing. The second command exercises the
-Apple playback adapters with simulated page and MusicKit responses.
+Apple playback adapters with simulated page and MusicKit responses and
+the Cider bridge with in-memory plugin fixtures.
 
 - **Apple Music** checks windowless playback and reconnection, the explicit
   sign-in window, resuming the requested song, parsing shared song links,
@@ -42,8 +43,8 @@ Apple playback adapters with simulated page and MusicKit responses.
   Synthetic WAV and FLAC tracks exercise source sample rate and
   channels, pause, seek, replay, replacement,
   end-of-track and error recovery.
-- **Theme file tests** check round trips, allowed appearance fields, validation
-  and keeping account details out of exports.
+- **Theme file tests** check palette and translucency round trips, legacy
+  imports, opacity bounds, contrast adjustments and exclusion of account data.
 - **Library and sharing** checks catalog responses, playlists, favorites,
   queue order, playback history and Discord activity over a test socket.
 - **Source matching** checks song IDs, Unicode file names, artist and
@@ -309,6 +310,37 @@ To repeat the playback check, leave previews disabled and use
 Choose a song longer than three minutes in Discover. Check the duration,
 let the song play past 90 seconds without seeking, then try pause, resume
 and seek.
+
+## Cider plugins and appearance
+
+The managed suite checks Cider manifests, archive paths, storage, removal,
+sandbox arguments and command validation. Run these focused checks with
+the [optional runtime](README.md#cider-plugins) on a local X11 or XWayland
+display. The second command starts the isolated worker with a synthetic
+plugin and checks command registration, a pause request and a text copy
+request after a track change. It needs no Apple account or live playback.
+
+```bash
+node --test tests/cider.test.mjs
+GIRLIE_TEST_CIDER=1 dotnet run --project tests/Tests.csproj --configuration Release
+```
+
+- Press **Ctrl+Alt+X**, use **Open folder** on [Phrase tools](examples/cider)
+  and install it. Check that **Replay 12 seconds** appears in **Ctrl+Shift+P**
+  only while the plugin runs. Try it on a seekable song with playback
+  permission off, then stop and rerun with permission on. Only the second
+  attempt should seek. Decline **Copy track and artist** during catalog
+  playback and check that the clipboard stays unchanged.
+- In an offline WebKitGTK worker on Xvfb, [Centered Lyrics](https://marketplace.cider.sh/plugins/20)
+  showed the current and upcoming synthetic lyric lines and
+  [Better Visualizer](https://marketplace.cider.sh/plugins/30) drew six bars
+  from simulated spectrum levels. To test live levels, apply a Girlie EQ
+  or spatial effect, allow spectrum sharing and open **Now Playing**.
+- Under **Preferences → Appearance → Customize**, edit a swatch, press
+  **Esc** and confirm the draft was discarded. Apply a new palette, enable
+  **Window translucency**, change opacity and export the theme. Reimport
+  after choosing another palette. Verify the colors and opacity return,
+  text stays opaque and the window stays solid without compositing.
 
 ## Listening tools and network output
 

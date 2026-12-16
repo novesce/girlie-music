@@ -14,13 +14,17 @@ internal static class ThemeTests
         source["compact"] = true;
         source["showSide"] = false;
         source["showHero"] = false;
+        source["translucent"] = true;
+        source["windowOpacity"] = 77;
+        var palette = new ThemeColors("#f5f1ef", "#e2d5d4", "#ffffff", "#efe7e4", "#332a35", "#695962");
+        palette.Save(source);
         source["manifest"] = "private";
         source["discordEnabled"] = true;
         source["minimizeToTray"] = true;
         var json = Encoding.UTF8.GetString(ThemePreset.Export(source));
         var shape = JsonNode.Parse(json)!.AsObject();
-        if (shape.Count != 7 || json.Contains("private"))
-            throw new Exception("Themes must contain only the seven portable fields.");
+        if (shape.Count != 10 || json.Contains("private"))
+            throw new Exception("Themes must contain only portable fields.");
 
         var target = Settings.Defaults();
         target["reduceMotion"] = true;
@@ -61,7 +65,14 @@ internal static class ThemeTests
             invalid[key] = value;
             Reject(invalid.ToJsonString());
         }
-        RejectField("version", 2);
+        RejectField("version", 3);
+        RejectField("version", 1);
+        RejectField("windowOpacity", 54);
+        RejectField("windowOpacity", 101);
+        RejectField("translucent", 1);
+        RejectField("colors", null);
+        Reject(json.Replace("#332a35", "#ff332a35"));
+        Reject(json.Replace("#332a35", "invalid"));
         RejectField("scalePercent", 87);
         RejectField("scalePercent", 130);
         RejectField("sidebarOpacity", -1);
@@ -69,5 +80,28 @@ internal static class ThemeTests
         RejectField("accent", "#ffeezz");
         RejectField("accent", null);
         RejectField("compact", "true");
+
+        if (ThemeColors.Read(target) != palette || (int?)target["windowOpacity"] != 77 ||
+            (bool?)target["translucent"] != true) throw new Exception("Lost window colors or opacity.");
+        shape["version"] = 1;
+        foreach (string key in new[] { "colors", "translucent", "windowOpacity" }) shape.Remove(key);
+        Load(shape.ToJsonString());
+        if (ThemeColors.Read(target) != ThemeColors.Default || (bool?)target["translucent"] != false ||
+            (int?)target["windowOpacity"] != ThemePreset.DefaultOpacity || (string?)target["accent"] != "#fe119B")
+            throw new Exception("Legacy appearance import failed.");
+
+        foreach (string bg in new[] { "#ffffff", "#000000", "#818181", "#f04040" })
+        {
+            var raw = new ThemeColors(bg, "#fafafa", "#030303", "#facedd", bg, bg);
+            var visible = raw.Readable();
+            var accent = visible.ReadableAccent(bg);
+            foreach (var surface in new[] { bg, visible.Sidebar, visible.Panel, visible.Player })
+                if (ThemeColors.Contrast(visible.Text, surface) < 4.5 ||
+                    ThemeColors.Contrast(visible.Muted, surface) < 3 ||
+                    ThemeColors.Contrast(accent, surface) < 3)
+                    throw new Exception("Unreadable custom palette.");
+        }
+        if (ThemeColors.Default.Readable() != ThemeColors.Default || palette.Readable() != palette)
+            throw new Exception("Changed a readable palette.");
     }
 }

@@ -61,6 +61,7 @@ internal sealed partial class MainWindow
             ["plugin:rehearsal:1"] = ("Rehearsal · Loop from mark to here", "Ctrl+F8"),
             ["plugin:rehearsal:2"] = ("Rehearsal · Exit loop", "Ctrl+F9"),
             ["plugins"] = ("Manage plugins", "Ctrl+Shift+X"),
+            ["cider"] = ("Cider plugins", "Ctrl+Alt+X"),
             ["lastFm"] = ("Last.fm scrobbling", "Ctrl+Shift+F"),
             ["lyrics"] = ("Synced lyrics", "Ctrl+Shift+Y"),
             ["outputs"] = ("Audio output", "Ctrl+Shift+O"),

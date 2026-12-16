@@ -77,7 +77,7 @@ internal sealed partial class MainWindow
                     "plus", hint: "Add " + title + " to Apple library");
                 save.HorizontalAlignment = HorizontalAlignment.Right;
                 save.VerticalAlignment = VerticalAlignment.Top;
-                save.Background = Ink("#df15151b");
+                save.Background = Ink(colors == ThemeColors.Default ? "#df15151b" : colors.Panel);
                 save.Margin = new(0, 12, 18, 0);
                 grid.Children.Add(new Grid { Children = { button, save } });
             }

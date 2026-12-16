@@ -34,7 +34,7 @@ internal sealed partial class MainWindow : Window
     private long sleepAt;
     private double scale => mini ? 1 : Math.Clamp(Num(prefs, "scalePercent", 100) / 100, .85, 1.25);
     private string Market => TextOf(prefs, "market", "th");
-    private string Accent => Settings.Accent(TextOf(prefs, "accent"));
+    private string Accent { get; set; } = ThemeColors.Pink;
     private string KeyFor(string id) => TextOf(prefs["keys"], id, Shortcuts[id].Key);
     private static readonly Dictionary<string, string> Markets = new()
     {
@@ -67,7 +67,11 @@ internal sealed partial class MainWindow : Window
         logo = new Bitmap(image);
         base.Icon = new WindowIcon(logo);
         Title = "Girlie Music"; Width = 1240; Height = 860;
-        Background = Ink("#0c0b0f"); Foreground = Ink("#f8f4fb");
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == ActualTransparencyLevelProperty) UpdateBackdrop();
+        };
+        ApplyWindowTheme();
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var shell = Line("Auto,*", rail, content);
         shell.ColumnSpacing = 0;
@@ -113,6 +117,7 @@ internal sealed partial class MainWindow : Window
             }
             else if (isLocal) UpdatePlayback();
             TickLastFm();
+            TickCider();
             TickLoop(now);
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
@@ -153,6 +158,7 @@ internal sealed partial class MainWindow : Window
         if (closing) return;
         closing = true;
         CloseLastFm();
+        var pluginWrites = StopCider();
         StopAirPlay();
         CloseCast();
         apiLifetime.Cancel();
@@ -167,7 +173,7 @@ internal sealed partial class MainWindow : Window
         ReleaseLocal();
         spatial.Dispose();
         local.Dispose();
-        try { await Task.WhenAll(apple.DisposeAsync().AsTask(), client.Close()).WaitAsync(TimeSpan.FromSeconds(7)); }
+        try { await Task.WhenAll(apple.DisposeAsync().AsTask(), client.Close(), pluginWrites).WaitAsync(TimeSpan.FromSeconds(7)); }
         catch (Exception) { /* Exit even if an external process has stopped responding. */ }
         closed = true;
         Dispatcher.UIThread.Post(Close);
@@ -356,6 +362,7 @@ internal sealed partial class MainWindow : Window
     }
     private void Repaint()
     {
+        ApplyWindowTheme();
         MinWidth = mini ? 530 : Math.Round(980 * scale);
         MinHeight = mini ? 100 : Math.Round(698 * scale);
         canvas.LayoutTransform = new ScaleTransform(scale, scale);

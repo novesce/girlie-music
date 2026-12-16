@@ -62,6 +62,7 @@ internal sealed partial class MainWindow
     private void Command(string id)
     {
         if (id.StartsWith("plugin:", StringComparison.Ordinal)) { RunPlugin(id); return; }
+        if (id.StartsWith("cider:", StringComparison.Ordinal)) { RunCider(id); return; }
         switch (id)
         {
             case "find":
@@ -77,6 +78,7 @@ internal sealed partial class MainWindow
             case "lyricEditor": OpenLyricEditor(); break;
             case "immersive": OpenImmersiveLyrics(); break;
             case "plugins": OpenPlugins(); break;
+            case "cider": OpenCider(); break;
             case "lastFm": OpenLastFm(); break;
             case "lyrics": OpenListening(); break;
             case "outputs": OpenOutputs(); break;
@@ -136,7 +138,7 @@ internal sealed partial class MainWindow
         var choices = Shortcuts.Where(p => p.Key != "commands" &&
             (!p.Key.StartsWith("plugin:", StringComparison.Ordinal) || PluginEnabled(CommandPlugin.Rehearsal))).Select(p =>
             (p.Key, p.Value.Name, Regex.Replace(KeyFor(p.Key).Replace("OemComma", ","), @"\bD([0-9])\b", "$1")));
-        ChoiceDialog("Commands", "Find a command or shortcut", choices.Concat(PluginChoices()), Command);
+        ChoiceDialog("Commands", "Find a command or shortcut", choices.Concat(PluginChoices()).Concat(CiderChoices()), Command);
     }
 
     private void ChooseMarket()
@@ -189,7 +191,7 @@ internal sealed partial class MainWindow
             if (cursor >= 0) visible[cursor].Row.Background = Brushes.Transparent;
             cursor = Math.Clamp(target, 0, visible.Count - 1);
             var row = visible[cursor].Row;
-            row.Background = Ink("#493044");
+            row.Background = Ink(colors.Light ? "#18000000" : "#493044");
             row.BringIntoView();
         }
         void Filter()

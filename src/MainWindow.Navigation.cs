@@ -74,8 +74,8 @@ internal sealed partial class MainWindow
             button.Resources["ButtonBackgroundPointerOver"] = Brushes.Transparent;
             button.Resources["ButtonBackgroundPressed"] = Brushes.Transparent;
             button.Content = Col(0, label, current);
-            button.PointerEntered += (_, _) => label.Foreground = Ink(Accent);
-            button.PointerExited += (_, _) => label.Foreground = Ink(active ? "#ffffff" : "#a39fa9");
+            button.PointerEntered += (_, _) => label.Foreground = ContentInk(Accent);
+            button.PointerExited += (_, _) => label.Foreground = ContentInk(active ? "#ffffff" : "#a39fa9");
             AutomationProperties.SetName(button, name == "Apple Music" ? "Apple Library" : name);
             links.Children.Add(button);
         }
@@ -109,7 +109,7 @@ internal sealed partial class MainWindow
         bar.Padding = new(12, 0);
         bar.MaxWidth = 345;
         bar.HorizontalAlignment = HorizontalAlignment.Stretch;
-        bar.BorderBrush = Ink("#23ffffff");
+        bar.BorderBrush = OverlayInk(0x23);
         bar.BorderThickness = new(1);
         var side = Btn("", () => Command("side"), "list", hint: "Show sidebar");
         side.IsVisible = !rail.IsVisible;
@@ -168,7 +168,7 @@ internal sealed partial class MainWindow
             b.BorderThickness = new(3, 0, 0, 0);
             b.BorderBrush = active ? Ink(Accent) : Brushes.Transparent;
             b.CornerRadius = new(0);
-            if (active) b.Background = Ink("#10ffffff");
+            if (active) b.Background = colors.Light ? Tint(Accent, 10) : OverlayInk(0x10);
             AutomationProperties.SetName(b, label);
             return b;
         }

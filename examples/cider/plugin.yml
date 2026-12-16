@@ -1,0 +1,9 @@
+identifier: music.girlie.phrases
+name: Phrase tools
+version: 1.0.0
+author: Girlie Music
+description: Replay the last 12 seconds or copy the current artist and title.
+pluginKitVersion: "4"
+entry:
+  plugin.js:
+    type: main
