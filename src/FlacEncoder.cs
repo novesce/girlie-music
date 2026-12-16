@@ -106,10 +106,12 @@ internal static class FlacEncoder
         bool verify = target == null;
         string stage = verify ? "Verifying" : "Converting to FLAC";
         progress(stage, -1);
-        List<string> args = ["-nostdin", "-n", "-xerror", "-abort_on", "empty_output",
-            "-nostats", "-progress", "pipe:1", .. InputOptions, "-err_detect", "explode",
-            "-i", path, "-map", "0:a:0"];
-        if (verify) args.AddRange(["-f", "null", "-"]);
+        List<string> args = ["-nostdin", "-n", "-xerror", "-abort_on", "empty_output", "-nostats"];
+        if (!verify) args.AddRange(["-progress", "pipe:1"]);
+        args.AddRange([.. InputOptions, "-err_detect", "explode", "-i", path, "-map", "0:a:0"]);
+        // Some FFmpeg versions report the start of the last packet as out_time_us.
+        // The fourth framecrc column gives the actual decoded PCM sample count.
+        if (verify) args.AddRange(["-c:a", "pcm_s16le", "-f", "framecrc", "pipe:1"]);
         else
         {
             if (track.Cover >= 0)
@@ -121,23 +123,39 @@ internal static class FlacEncoder
                 "-compression_level", "5", "-threads", "1", "-fs", MaxBytes.ToString(CultureInfo.InvariantCulture),
                 "-f", "flac", target!]);
         }
-        double elapsed = 0;
+        long samples = 0, lastReport = 0;
         await Run("/usr/bin/ffmpeg", [.. args], line =>
         {
+            if (verify)
+            {
+                if (line.StartsWith('#')) return;
+                Span<Range> fields = stackalloc Range[5];
+                var row = line.AsSpan();
+                if (row.Split(fields, ',') < 5 || !int.TryParse(row[fields[3]], out int count) || count <= 0)
+                    throw new InvalidDataException(Invalid);
+                samples += count;
+                if (track.Rate > 0 && track.Seconds > 0 && Environment.TickCount64 - lastReport >= 250)
+                {
+                    progress(stage, Math.Min(samples / (track.Seconds * track.Rate), 1));
+                    lastReport = Environment.TickCount64;
+                }
+                return;
+            }
             if (line.StartsWith("total_size=", StringComparison.Ordinal) &&
                 long.TryParse(line.AsSpan(11), out long size) && size >= MaxBytes)
                 throw new InvalidDataException(TooLarge);
             if (line.StartsWith("out_time_us=", StringComparison.Ordinal) &&
                 long.TryParse(line.AsSpan(12), out long micros))
             {
-                elapsed = micros / 1_000_000d;
+                double elapsed = micros / 1_000_000d;
                 if (track.Seconds > 0) progress(stage, Math.Clamp(elapsed / track.Seconds, 0, 1));
             }
         }, token);
         // A truncated FLAC ending exactly at a frame boundary can decode
         // without error despite missing samples promised by STREAMINFO.
-        if (verify && (elapsed <= 0 || (track.Format == "flac" && elapsed + 0.00001 < track.Seconds)))
+        if (verify && (samples == 0 || (track.Format == "flac" && samples < Math.Round(track.Seconds * track.Rate))))
             throw new InvalidDataException(Invalid);
+        if (verify) progress(stage, 1);
     }
 
     internal static async Task<string> ConvertAsync(string input, string output,

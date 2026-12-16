@@ -75,6 +75,16 @@ internal static class FlacEncoderTests
                 var copy = FileIn("copy.flac");
                 Encode(output, copy);
                 Check(File.ReadAllBytes(output).SequenceEqual(File.ReadAllBytes(copy)), "unchanged FLAC copy");
+
+                // Keep the original STREAMINFO and complete frames, dropping only
+                // the final packet. FFmpeg may exit successfully on this input.
+                var positions = Tool(Probe, "-select_streams", "a:0", "-show_entries", "packet=pos",
+                    "-of", "csv=p=0", output).Split('\n');
+                Check(positions.Length >= 2, "multiple FLAC frames");
+                using (var partial = File.OpenWrite(copy)) partial.SetLength(long.Parse(positions[^1]));
+                try { Encode(copy, FileIn("incomplete.flac")); }
+                catch (InvalidDataException) { continue; }
+                throw new Exception("FLAC encoder accepted a missing final frame.");
             }
 
             foreach (var (name, content) in new[] {
