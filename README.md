@@ -1,16 +1,26 @@
+<p align="center"><img src="assets/girlie-music.svg" width="100" height="100" alt=""></p>
+
 # Girlie Music
 
-Girlie Music is an independent Apple Music desktop client for Linux. Search
-the catalog, browse Apple Music favorites by song, album, artist or playlist,
-watch music videos, tune in to live radio and build playlists. Stream
-your own lossless audio and save FLAC files for offline listening.
+An independent **Apple Music client for Linux**, built with C# and Avalonia.
+Listen to your library, tune in to [live radio](#live-radio), watch music
+videos and sync song favorites. Songs and radio play in the background
+while you use the desktop app.
 
-The desktop interface, library, queue, downloads and MPRIS controls are
-written in C# with .NET 10 and Avalonia. Apple Music playback uses a
-dedicated Firefox process with the Gecko engine and small JavaScript adapters. Ordinary audio
-plays without a browser window. Direct audio links and offline files use
-libmpv and work without Firefox or an Apple Account. Girlie runs without
-Kapple Music or its engine.
+[Install on Arch or CachyOS](#install-on-arch-linux-or-cachyos) · [Sign in](#play-apple-music) · [Keyboard shortcuts](#controls-and-preferences) · [Verification](VERIFICATION.md)
+
+| What you want to do | Where to start |
+| --- | --- |
+| Find a song or open an Apple Music link | **Ctrl+K** searches the catalog and accepts links. |
+| Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
+| Listen to a live station | Open **Radio** with **Ctrl+6** and select a station. |
+| Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
+| Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
+
+Apple Music uses a dedicated Firefox player with the Gecko engine. Full
+songs require a subscription. Girlie uses libmpv for your own files,
+which work without an Apple Account. Offline downloads use unprotected
+files you supply. Apple Music subscription streams stay in Apple’s player.
 
 ## Install on Arch Linux or CachyOS
 
@@ -62,14 +72,11 @@ No global font settings are changed.
 2. Open **Library** with **Ctrl+1**. Browse songs, albums, artists and
    playlists. Choose an artist to see their albums in your library.
    Open an album or playlist to play its tracks.
-3. Open **Girlie favorites** with **Ctrl+3** or **Ctrl+8** or launch with
+3. Open **Girlie favorites** with **Ctrl+3** or **Ctrl+8**. You can also launch
    `girlie-music --favorites`. Switch tabs to see songs, albums, artists or
    playlists. **From favorite songs** groups the loaded songs by album or
    artist, even if you never starred those albums or artists separately.
-4. Press **Ctrl+6** for **Radio**. Pick a station to listen inside Girlie.
-   The public directory appears while the regional lineup loads. Live
-   stations have play and pause controls. Seeking and skipping are
-   unavailable during live radio.
+4. Open [Radio](#live-radio) with **Ctrl+6** to choose a live station.
 5. Open **Videos** with **Ctrl+9** or start with `girlie-music --videos`.
    Choose an artist from the chart or search by title or artist. Switch
    between **Songs** and **Videos** to reuse a search. Apple Music video
@@ -79,6 +86,20 @@ No global font settings are changed.
    again or press **Ctrl+I** to check resolution. Choosing a song or
    station returns to windowless playback. Video availability depends on
    your subscription and storefront.
+
+### Live radio
+
+Sign in, open **Radio** with **Ctrl+6** and choose a station such as
+**Apple Music 1**. Girlie shows a starter list while Apple loads the
+stations available in your subscription region. Changing the chart
+country leaves that lineup alone. Choose **Refresh** to reload it.
+
+The station tile changes from **Tuning in…** to **On air** when playback
+starts. Click the station again or press **Space** to pause. This stops
+the stream and keeps the station selected. Press **Play** to rejoin the
+live broadcast, or choose a different station to change channels. The
+player keeps the station name on screen as songs change. Seeking and
+track skipping are unavailable during live radio.
 
 ### Girlie favorites
 
@@ -99,6 +120,8 @@ If Apple’s playlist is unavailable, Girlie checks favorite flags on songs
 in your Apple library and shows a warning. Albums, artists and playlists
 remain browse-only. The sync action covers catalog songs.
 
+### Browse and search
+
 Use **Refresh** to check for changes. **Load more** fetches another batch.
 Filtering, sorting and Play all use the loaded items. Songs that lack a
 playable catalog ID appear as unavailable. Library views are held in
@@ -115,10 +138,12 @@ Normal playback and media keys stay in Girlie. **Library → Account**,
 a visible Apple window. Switching to that window stops the current stream.
 Choose a song or station in Girlie to return to windowless playback.
 
+### Account and playback help
+
 Full songs require an active Apple Music subscription, an authorized
 player session and support for protected playback. The region button
 beside search changes charts and search results. For playback, Girlie
-checks your subscription’s storefront. Individual tracks may be unavailable
+checks the country or region of your subscription. Individual tracks may be unavailable
 in that region.
 
 **Previews are off by default.** Girlie pauses detected catalog previews.
@@ -339,6 +364,16 @@ and local artwork stay off Discord.
 
 ## Data and development
 
+The desktop app uses .NET 10 and Avalonia. Small JavaScript adapters
+connect the C# player to MusicKit in Firefox. The player, local library,
+queue, downloads, MPRIS media controls and Discord integration run without
+Qt, NAP or Kapple.
+
+The launcher uses the scalable three-stripe [Girlie icon](assets/girlie-music.svg).
+The window and tray use the matching PNG. To regenerate it after editing
+the SVG, run `rsvg-convert -o assets/girlie-music.png assets/girlie-music.svg`
+before rebuilding.
+
 With the standard Linux directory defaults, Girlie uses these locations.
 
 | Contents | Location |
@@ -369,16 +404,17 @@ do not verify live account access or subscription playback. See
 
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
 The [Google Sans font](assets/fonts/GoogleSans.ttf) is distributed separately
-under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). The library
-browser draws on [Kapple Music’s MusicKit approach](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6697-L6724).
+under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+
+The library browser draws on [Kapple Music’s MusicKit approach](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6697-L6724).
 Girlie also includes C# ports of the progressive reader and writer from
 [Kapple’s streaming cache](https://github.com/Kapy2003/Kapple_Music/blob/960e32754902793c96960c574e6f425f97d2aad4/engine/core/diskcache/diskcache.go)
 and the filename rules from
 [Kapple’s export templates](https://github.com/Kapy2003/Kapple_Music/blob/960e32754902793c96960c574e6f425f97d2aad4/engine/core/export/template.go).
 See the [upstream MIT license and copyright notices](third_party/Kapple-Music/LICENSE).
-Girlie is unaffiliated with Apple, Google, Discord or Kapple Music.
 
 The favorite controls follow [Kapple’s song action](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6209-L6255).
 Girlie uses the signed-in MusicKit player to [add songs to favorites](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
-and checks the catalog’s `inFavorites` flag for the selected song. Kapple
-is not required.
+and checks the catalog’s `inFavorites` flag for the selected song.
+
+Girlie is unaffiliated with Apple, Google, Discord or Kapple Music.

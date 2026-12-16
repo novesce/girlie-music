@@ -23,7 +23,8 @@ lib="$HOME/.local/lib/girlie-music"
 bin="$HOME/.local/bin"
 data="${XDG_DATA_HOME:-$HOME/.local/share}"
 app="$data/applications/girlie-music.desktop"
-mkdir -p "$lib/releases" "$bin" "$data/applications" "$data/icons/hicolor/scalable/apps"
+icons="$data/icons/hicolor"
+mkdir -p "$lib/releases" "$bin" "$data/applications" "$icons/scalable/apps" "$icons/256x256/apps"
 release=$(mktemp -d "$lib/releases/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXXXX")
 cp -R -- build/managed/. "$release/"
 chmod 700 "$release"
@@ -48,7 +49,9 @@ publish() {
     mv -fT -- "$tmp" "$2"
 }
 publish desktop/launcher "$bin/girlie-music" 755
-publish assets/girlie-music.svg "$data/icons/hicolor/scalable/apps/girlie-music.svg" 644
+publish assets/girlie-music.svg "$icons/scalable/apps/girlie-music.svg" 644
+publish assets/girlie-music.png "$icons/256x256/apps/girlie-music.png" 644
+touch "$icons"
 # The graphical session may not have ~/.local/bin on PATH.
 launcher="$bin/girlie-music"
 launcher=${launcher//%/%%}
