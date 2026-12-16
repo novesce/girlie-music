@@ -148,7 +148,7 @@ internal sealed class ListeningRoom : IDisposable
         #controls{display:flex;justify-content:center;gap:.6rem;margin:.75rem 0}
         #controls button{border-radius:3rem;width:30%;padding:.88rem 0}
         input[type=range]{padding:0;margin:0;background:none}
-        .inline{font-size:.9rem;color:#ded4e4}#level{min-width:3rem;text-align:right}
+        .inline{font-size:.9rem;color:#ded4e4;white-space:nowrap}.inline input{flex:1;width:0}.inline button{flex-shrink:0}#level{min-width:3rem;text-align:right}
         #notice{display:block;text-align:center;margin:.4rem 0;color:#ffbfdb;min-height:1.4rem}
         .row{gap:.25rem;border-bottom:1px solid #39323f;padding:.55rem 0}
         .row:last-child{border:none}.row button{width:44px;flex-shrink:0;padding:0;font-size:1.25rem}
