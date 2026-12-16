@@ -249,6 +249,10 @@ internal sealed class Library
         var queue = List(db, "queue");
         var playlists = List(db, "playlists");
         var item = args["track"] as JsonObject;
+        // A host or another guest may have changed the queue after the
+        // UI validated the tap. Recheck under the library write lease.
+        if (args["expectedQueue"] is JsonNode expected && expected.ToString() != RemoteQueue.Revision(queue.Select(Id)))
+            throw new ArgumentException("The queue changed. Try again.");
 
         JsonObject Playlist()
         {
@@ -271,8 +275,9 @@ internal sealed class Library
             case "clearQueue": queue.Clear(); return null;
             case "nextInQueue":
                 if (queue.Count == 0) return null;
-                var next = tracks[Id(queue[0])]!.DeepClone();
-                queue.RemoveAt(0);
+                var indexToPlay = args["expectedQueue"] != null ? Position(queue) : 0;
+                var next = tracks[Id(queue[indexToPlay])]!.DeepClone();
+                queue.RemoveAt(indexToPlay);
                 return next;
             case "removeQueued": queue.RemoveAt(Position(queue)); return null;
             case "moveQueued":

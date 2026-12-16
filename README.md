@@ -17,6 +17,10 @@ while you use the desktop app.
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
 | Browse a private library or edit playlists | Open **Apple Library** with **Ctrl+1** and [sign in](#play-apple-music) once. |
 | Equalize playback, follow lyrics or host a listening room | Open [Music tools](#music-tools) with **Ctrl+T**. |
+| Send audio to a speaker | Open **Audio output** with **Ctrl+Shift+O** for [AirPlay and Google Cast](#network-speakers). |
+| Edit timed lyrics | **Ctrl+Alt+Y** opens the [lyric editor](#lyrics-playlists-and-statistics). |
+| Share a listening history | Connect [Last.fm](#lastfm) and choose what to share. |
+| Add commands | Manage [plugins](#command-plugins) with **Ctrl+Shift+X**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
 **No developer account is needed.** Girlie uses its own hidden Firefox
@@ -353,11 +357,45 @@ Open **Music tools** in the sidebar, press **Ctrl+T**, or run
 - **Audio output** lists devices exposed through PipeWire Pulse. Pick a
   local device or an available network sink, such as a configured RAOP
   speaker. The choice applies to Girlie for this session. Disconnecting
-  the speaker returns playback to the desktop default. Discovery, pairing
-  and network speaker setup happen in Linux. Native Chromecast discovery
-  is unavailable.
+  the speaker returns playback to the desktop default. You can also
+  discover compatible [network speakers](#network-speakers) from this panel.
 - **Playback speed** adjusts supported songs and videos from 0.5× to 2×.
   Live radio stays at normal speed. The streaming player may reject a rate.
+
+### Network speakers
+
+Open **Audio output** with **Ctrl+Shift+O**. Both discovery actions run
+on demand. Use a trusted local network. Network speakers introduce a
+delay, so the audio can trail the desktop playhead and lyrics.
+
+**AirPlay** uses PipeWire’s RAOP modules. Choose **Discover**, wait for
+the speakers to appear, then select one and click **Use output**. If a
+speaker arrives later, choose **Refresh**. Receivers are visible to Linux
+while discovery is running. Select another output before **Stop discovery**.
+Receivers requiring manual or persistent pairing may be unavailable.
+
+On Arch, install `pipewire-zeroconf`, `avahi`, `libpulse` and `util-linux`
+alongside PipeWire Pulse. On Debian, check `libpipewire-0.3-modules`,
+`pipewire-bin`, `avahi-daemon`, `pulseaudio-utils` and `util-linux`.
+Start the Avahi daemon on your desktop. Girlie also recognizes a privately
+provisioned Arch module pair for the exact installed PipeWire version.
+If that version changes, install the matching system package.
+
+**Google Cast** uses [SharpCaster](https://github.com/Tapanila/SharpCaster).
+Choose **Find devices**, check the receiver's name and IPv4 address,
+then choose **Cast audio**. This replaces current playback on the receiver.
+**Stop casting** returns to the previous output when available.
+The sender needs PipeWire Pulse, `pw-cli`, `pw-record`, `pactl`, `setpriv`
+and FFmpeg with the `libmp3lame` encoder.
+
+Girlie creates a temporary output and sends its audio as a live 320 kbps
+stereo MP3 stream. Girlie leaves the desktop default alone. Anything you
+route to that output from another app is also audible on the receiver.
+The receiver needs access to a temporary TCP port on the computer. The
+stream uses plain HTTP, a random per-session path and an address check.
+Discovery cannot prove a receiver's identity. The receiver receives
+neither account credentials nor the original media link. This mode
+carries audio only and uses lossy encoding.
 
 ### Lyrics, playlists and statistics
 
@@ -370,10 +408,52 @@ title, artist, album and duration, then confirm the lookup to share those
 fields with [LRCLIB](https://lrclib.net/docs.txt). Girlie checks the match
 before saving synced lyrics. Finding lyrics is optional.
 
+Use **Edit & sync** to enter your own lyrics or open a UTF-8 text file.
+Place the caret on the first line and press **F8** when each line begins.
+The caret advances automatically. To adjust the whole song, enter an offset
+in milliseconds and choose **Apply**. A positive offset delays every cue.
+**Ctrl+S** saves the timed lyrics locally. **Export LRC** saves a separate
+file. Only the most recent unsaved draft is kept in memory.
+
+Choose **Immersive lyrics** to follow the song alongside its artwork and
+playback controls. Select a cue to seek. Add a translation or pronunciation
+after ` | ` on a line in the editor, then use **Companion lines** to show
+or hide it. You supply those extra lines.
+
 **Smart playlists** store rules on this computer. Results use loaded
 favorites and recent history. **Listening stats** summarizes local play
 history, including the top artist and most played tracks. Disable history
 in Preferences to stop recording new plays.
+
+### Last.fm
+
+Open **Music tools → Last.fm**. Create a
+[Last.fm API account](https://www.last.fm/api/account/create), enter the
+API key and shared secret in Girlie, choose **Authorize in browser**, then
+return to Girlie and choose **Finish**. This uses the desktop Secret Service
+keyring and `secret-tool`. Last.fm credentials are separate from Apple Music.
+
+Switch **Now Playing** and **Scrobbling** on independently. Both start off.
+Only full Apple Music catalog songs longer than 30 seconds qualify. Local
+playback, previews, radio and videos are excluded. Girlie counts listening
+time, skipping pauses and seeks. A scrobble is due after half the song or
+four minutes, whichever comes first. Failed submissions are not retried.
+Disconnect in the same panel to remove saved access.
+
+### Command plugins
+
+Open **Music tools → Plugins** to enable or disable plugins and run their
+commands. **Ctrl+Shift+P** also searches enabled commands by plugin name.
+**Rehearsal** lets you slow a song, replay five seconds, or mark a phrase
+with **Ctrl+F7** and start repeating it with **Ctrl+F8** at least two
+seconds later. **Ctrl+F9** clears the loop. **Liner notes** copies track
+credits or a song link with the current time, and can search for the
+artist or album.
+
+Choose **Save example** to get an editable JSON file. Change the name and
+ID, edit the commands, then use **Import plugin** to review and enable it.
+See the [format and examples](assets/plugins/README.md). Girlie accepts
+its own command format. Cider plugins and executable scripts cannot run.
 
 ### Listening room
 
@@ -383,12 +463,17 @@ in Preferences to stop recording new plays.
 2. Copy the invitation or use **Show link**. Network rooms also display
    a QR code when the optional `qrencode` package is installed. Girlie
    generates the image locally. Open the link on the other device.
-   Anyone with the
-   invitation can see the current Apple track and suggest Apple song links
+   Anyone with the invitation can see the current Apple track and suggest Apple song links
    or catalog IDs. Local titles are hidden. Invitations and requests use
    unencrypted HTTP. Keep the link private.
 3. Approve requests with **Queue** or decline them. Optionally enable
-   guest controls for play, pause and skipping. The browser remote controls the host player.
+   guest controls for play, pause and skipping. Guests can use a phone
+   browser without installing an app. You can share artwork, the current
+   saved lyric line and the queue separately. Guests can search the shared
+   queue. Grant editing to allow playing, moving or removing entries.
+   Seeking and changing the player volume have their own permission.
+   Queue edits and sliders require playback controls. All extra permissions
+   start off for each new room.
 4. **Stop room** revokes the link. Closing the panel leaves the room
    running. Rooms end after two hours or when Girlie quits.
 
@@ -533,6 +618,9 @@ names and mappings without downloading audio.
 | Open Preferences | Ctrl+, |
 | Music tools, audio studio, output | Ctrl+T, Ctrl+E, Ctrl+Shift+O |
 | Synced lyrics, smart playlists, stats | Ctrl+Shift+Y, Ctrl+Shift+S, Ctrl+Shift+H |
+| Edit lyrics, open immersive lyrics | Ctrl+Alt+Y, Ctrl+Shift+U |
+| Mark a phrase, loop to here, clear loop | Ctrl+F7, Ctrl+F8, Ctrl+F9 |
+| Last.fm, manage plugins | Ctrl+Shift+F, Ctrl+Shift+X |
 | Listening room | Ctrl+Shift+R |
 | Set up Apple Music API, edit Apple playlists | Ctrl+Shift+K, Ctrl+Shift+N |
 | Play or pause | Space |

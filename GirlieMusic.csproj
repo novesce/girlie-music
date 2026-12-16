@@ -15,9 +15,12 @@
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="src/Apple/*.js" />
     <EmbeddedResource Include="assets/girlie-music.png" />
+    <EmbeddedResource Include="assets/plugins/*.json" />
+    <PackageReference Include="Sharpcaster" Version="3.0.0" />
     <AvaloniaResource Include="assets/fonts/GoogleSans.ttf" />
     <None Update="assets/fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="third_party/Kapple-Music/LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Update="third_party/SharpCaster/LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="Tests"/>
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />

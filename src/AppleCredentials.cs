@@ -9,25 +9,23 @@ using Tmds.DBus;
 namespace GirlieMusic;
 
 [DBusInterface("org.freedesktop.Secret.Service")]
-internal interface IAppleSecretService : IDBusObject
+internal interface IDesktopSecretService : IDBusObject
 {
     Task<(ObjectPath[] Unlocked, ObjectPath[] Locked)> SearchItemsAsync(IDictionary<string, string> attributes);
 }
 
-internal static class AppleCredentials
+internal sealed class DesktopSecret(string serviceName, string label, string markerName)
 {
     private const string Tool = "/usr/bin/secret-tool";
-    private const string Service = "apple-music-api";
     private const string App = "girlie-music";
-    private static string Marker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData,
-        Environment.SpecialFolderOption.DoNotVerify), App, "api-keyring");
-    internal static bool Saved => File.Exists(Marker);
+    private string Marker => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData,
+        Environment.SpecialFolderOption.DoNotVerify), App, markerName);
+    internal bool Saved => File.Exists(Marker);
     internal static bool Available => File.Exists(Tool);
-    internal const int MaxLength = 16384;
 
     // A single Secret Service item keeps both halves of a connection together.
     // Never pass a token in a command line, label, attribute or environment variable.
-    internal static ProcessStartInfo Command(string action)
+    internal ProcessStartInfo Command(string action)
     {
         if (action is not ("store" or "lookup" or "clear")) throw new ArgumentException(nameof(action));
         var start = new ProcessStartInfo(Tool)
@@ -36,12 +34,12 @@ internal static class AppleCredentials
             RedirectStandardOutput = true, RedirectStandardError = true
         };
         start.ArgumentList.Add(action);
-        if (action == "store") start.ArgumentList.Add("--label=Girlie Music · Apple Music API");
-        foreach (var part in new[] { "application", App, "service", Service }) start.ArgumentList.Add(part);
+        if (action == "store") start.ArgumentList.Add("--label=Girlie Music · " + label);
+        foreach (var part in new[] { "application", App, "service", serviceName }) start.ArgumentList.Add(part);
         return start;
     }
 
-    private static async Task<string> Keyring(string action, CancellationToken token, string? input = null)
+    private async Task<string> Keyring(string action, CancellationToken token, string? input = null)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
@@ -63,45 +61,50 @@ internal static class AppleCredentials
         finally { if (!process.HasExited) process.Kill(); }
     }
 
-    private static async Task<(ObjectPath[] Unlocked, ObjectPath[] Locked)> Find(CancellationToken token)
+    private async Task<(ObjectPath[] Unlocked, ObjectPath[] Locked)> Find(CancellationToken token)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(3));
         using var bus = new Connection(Address.Session ?? throw new IOException());
         await bus.ConnectAsync().WaitAsync(limit.Token).ConfigureAwait(false);
-        var service = bus.CreateProxy<IAppleSecretService>("org.freedesktop.secrets", "/org/freedesktop/secrets");
+        var service = bus.CreateProxy<IDesktopSecretService>("org.freedesktop.secrets", "/org/freedesktop/secrets");
         return await service.SearchItemsAsync(new Dictionary<string, string>
         {
-            ["application"] = App, ["service"] = Service
+            ["application"] = App, ["service"] = serviceName
         }).WaitAsync(limit.Token).ConfigureAwait(false);
     }
 
     // Missing tokens should never cause a startup prompt. A saved but locked
     // item can be opened explicitly in the connection dialog.
-    internal static async Task<AppleApi?> LoadAsync(CancellationToken token)
+    internal async Task<string?> LoadAsync(CancellationToken token)
     {
         if (!Saved || !Available) return null;
         try
         {
-            if ((await Find(token).ConfigureAwait(false)).Unlocked.Length == 0) return null;
+            if (new FileInfo(Marker).Length != 0 || (await Find(token).ConfigureAwait(false)).Unlocked.Length == 0)
+                return null;
             return await UnlockAsync(token).ConfigureAwait(false);
         }
         catch (Exception) when (!token.IsCancellationRequested) { return null; }
     }
 
-    internal static AppleApi Parse(string value)
+    // Suspend automatic sharing before a consent change. If the keyring is
+    // locked or the app exits mid-write, require manual unlock on startup.
+    // A successful save replaces this flag with the normal empty marker.
+    internal void PauseRestore()
     {
-        if (value.Length <= 12 * MaxLength + 16 &&
-            JsonSerializer.Deserialize<string[]>(value) is [string developer, string user] &&
-            developer.Length is > 0 and <= MaxLength && user.Length <= MaxLength)
-            return new AppleApi(developer, user);
-        throw new InvalidDataException();
+        var temp = Marker + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            File.WriteAllText(temp, "paused");
+            File.Move(temp, Marker, true);
+        }
+        finally { File.Delete(temp); }
     }
 
-    internal static async Task<AppleApi> UnlockAsync(CancellationToken token) =>
-        Parse(await Keyring("lookup", token).ConfigureAwait(false));
+    internal Task<string> UnlockAsync(CancellationToken token) => Keyring("lookup", token);
 
-    internal static async Task SaveAsync(string developer, string user, CancellationToken token)
+    internal async Task SaveAsync(string input, CancellationToken token)
     {
         var marker = Marker;
         Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
@@ -110,13 +113,13 @@ internal static class AppleCredentials
         using (File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
         try
         {
-            await Keyring("store", token, JsonSerializer.Serialize(new[] { developer, user })).ConfigureAwait(false);
+            await Keyring("store", token, input).ConfigureAwait(false);
             File.Move(temp, marker, true);
         }
         finally { File.Delete(temp); }
     }
 
-    internal static async Task ForgetAsync(CancellationToken token)
+    internal async Task ForgetAsync(CancellationToken token)
     {
         if (!Saved) return;
         var (unlocked, locked) = await Find(token).ConfigureAwait(false);
@@ -130,6 +133,36 @@ internal static class AppleCredentials
         }
         File.Delete(Marker);
     }
+}
+
+internal static class AppleCredentials
+{
+    private static readonly DesktopSecret Store = new("apple-music-api", "Apple Music API", "api-keyring");
+    internal const int MaxLength = 16384;
+    internal static bool Saved => Store.Saved;
+    internal static bool Available => DesktopSecret.Available;
+    internal static ProcessStartInfo Command(string action) => Store.Command(action);
+    internal static Task SaveAsync(string developer, string user, CancellationToken token) =>
+        Store.SaveAsync(JsonSerializer.Serialize(new[] { developer, user }), token);
+    internal static Task ForgetAsync(CancellationToken token) => Store.ForgetAsync(token);
+
+    internal static async Task<AppleApi?> LoadAsync(CancellationToken token)
+    {
+        try { return await Store.LoadAsync(token).ConfigureAwait(false) is { } value ? Parse(value) : null; }
+        catch (Exception) when (!token.IsCancellationRequested) { return null; }
+    }
+
+    internal static AppleApi Parse(string value)
+    {
+        if (value.Length <= 12 * MaxLength + 16 &&
+            JsonSerializer.Deserialize<string[]>(value) is [string developer, string user] &&
+            developer.Length is > 0 and <= MaxLength && user.Length <= MaxLength)
+            return new AppleApi(developer, user);
+        throw new InvalidDataException();
+    }
+
+    internal static async Task<AppleApi> UnlockAsync(CancellationToken token) =>
+        Parse(await Store.UnlockAsync(token).ConfigureAwait(false));
 
     private static string Encode(ReadOnlySpan<byte> bytes) =>
         Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');

@@ -11,8 +11,15 @@ namespace GirlieMusic;
 
 internal sealed record LyricLine(int Milliseconds, string Text)
 {
-    private static readonly Regex Stamp = new(@"\G\[([0-9]{1,4}):([0-5][0-9])(?:\.([0-9]{1,3}))?\]");
+    internal static readonly Regex Stamp = new(@"\G\[([0-9]{1,4}):([0-5][0-9])(?:\.([0-9]{1,3}))?\]");
     private static readonly Regex Offset = new(@"^\[offset:([+-]?[0-9]{1,7})\]$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    internal const string Separator = "  ·  ";
+
+    internal static int Time(Match stamp) =>
+        int.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture) * 60000 +
+        int.Parse(stamp.Groups[2].Value, CultureInfo.InvariantCulture) * 1000 +
+        int.Parse(stamp.Groups[3].Value.PadRight(3, '0'), CultureInfo.InvariantCulture);
 
     internal static LyricLine[] Parse(string text)
     {
@@ -31,9 +38,7 @@ internal sealed record LyricLine(int Milliseconds, string Text)
             while (Stamp.Match(line, pos) is { Success: true } stamp)
             {
                 if (lines.Count >= 4096) throw new InvalidDataException("Too many lyric timestamps.");
-                int ms = int.Parse(stamp.Groups[1].Value) * 60000 + int.Parse(stamp.Groups[2].Value) * 1000 +
-                    int.Parse(stamp.Groups[3].Value.PadRight(3, '0'));
-                lines.Add(new(ms, ""));
+                lines.Add(new(Time(stamp), ""));
                 pos += stamp.Length;
             }
             if (pos == 0) continue;
@@ -46,7 +51,7 @@ internal sealed record LyricLine(int Milliseconds, string Text)
         // Positive LRC offsets show lyrics earlier. Combine simultaneous
         // translations in file order and keep blank instrumental cues.
         return lines.GroupBy(l => Math.Max(0, l.Milliseconds - offset)).OrderBy(g => g.Key)
-            .Select(g => new LyricLine(g.Key, string.Join("  ·  ", g.Select(l => l.Text).Where(t => t.Length > 0))))
+            .Select(g => new LyricLine(g.Key, string.Join(Separator, g.Select(l => l.Text).Where(t => t.Length > 0))))
             .ToArray();
     }
 
@@ -67,6 +72,9 @@ internal sealed record LyricLine(int Milliseconds, string Text)
 // signed stream links. A linked download shares its catalog song's lyrics.
 internal sealed class LyricStore(string folder)
 {
+    private static long generation;
+    internal static long Revision => Interlocked.Read(ref generation);
+
     internal static string Key(JsonObject song, string? direct = null)
     {
         if (song["stationId"] != null || song["kind"]?.ToString() == "music-video") return "";
@@ -75,21 +83,24 @@ internal sealed class LyricStore(string folder)
         return id != "" ? "catalog/" + id : source == "" ? "" : "source/" + source;
     }
 
+    internal static string Fingerprint(string key) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+
     private string FileFor(string key)
     {
         if (key == "" || new DirectoryInfo(folder).LinkTarget != null) throw new InvalidDataException("Invalid lyric location.");
-        string path = Path.Combine(folder, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + ".lrc");
+        string path = Path.Combine(folder, Fingerprint(key) + ".lrc");
         if (new FileInfo(path).LinkTarget != null) throw new InvalidDataException("Invalid lyric location.");
         return path;
     }
 
-    private static (byte[] Bytes, LyricLine[] Lines) Read(Stream input)
+    internal const int MaxBytes = 256 * 1024;
+
+    internal static string ReadText(Stream input)
     {
-        const int max = 256 * 1024;
-        var bytes = new byte[max + 1];
+        var bytes = new byte[MaxBytes + 1];
         int count = input.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
-        if (count > max) throw new InvalidDataException("Choose an LRC file up to 256 KiB.");
-        try { return (bytes[..count], LyricLine.Parse(new UTF8Encoding(false, true).GetString(bytes, 0, count))); }
+        if (count > MaxBytes) throw new InvalidDataException("Choose a lyric file up to 256 KiB.");
+        try { return new UTF8Encoding(false, true).GetString(bytes, 0, count); }
         catch (DecoderFallbackException) { throw new InvalidDataException("Save your lyrics as UTF-8 and try again."); }
     }
 
@@ -98,12 +109,14 @@ internal sealed class LyricStore(string folder)
         var path = FileFor(key);
         if (!File.Exists(path)) return [];
         using var file = File.OpenRead(path);
-        return Read(file).Lines;
+        return LyricLine.Parse(ReadText(file));
     }
 
     internal LyricLine[] Import(string key, Stream source, bool replace = false)
     {
-        var (bytes, lines) = Read(source);
+        var text = ReadText(source);
+        var lines = LyricLine.Parse(text);
+        var bytes = Encoding.UTF8.GetBytes(text);
         var path = FileFor(key);
         if (OperatingSystem.IsLinux())
             Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -115,12 +128,17 @@ internal sealed class LyricStore(string folder)
             if (OperatingSystem.IsLinux()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             using (var output = new FileStream(temp, options)) output.Write(bytes);
             File.Move(temp, path, overwrite: replace);
+            Interlocked.Increment(ref generation);
         }
         finally { File.Delete(temp); }
         return lines;
     }
 
-    internal void Clear(string key) => File.Delete(FileFor(key));
+    internal void Clear(string key)
+    {
+        File.Delete(FileFor(key));
+        Interlocked.Increment(ref generation);
+    }
 }
 
 // Freeze only the fields shown in the confirmation. Neither a track object

@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "id": "liner-notes",
+  "name": "Liner notes",
+  "description": "Copy a track credit, share a timestamp or find more music.",
+  "commands": [
+    { "title": "Copy track credit", "action": "copy", "text": "{artist} — {title}" },
+    { "title": "Copy song link and timestamp", "action": "copy", "text": "{title} · {time} {url}" },
+    { "title": "Find songs by this artist", "action": "artist" },
+    { "title": "Search for this album", "action": "album" }
+  ]
+}

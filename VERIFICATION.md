@@ -309,3 +309,26 @@ To repeat the playback check, leave previews disabled and use
 Choose a song longer than three minutes in Discover. Check the duration,
 let the song play past 90 seconds without seeking, then try pause, resume
 and seek.
+
+## Listening tools and network output
+
+- The C# suite checks signed Last.fm requests with simulated responses,
+  session handling, pause and seek accounting, replay and keyring separation.
+  For a live check, use a test account and turn each sharing switch on
+  independently. Scrobbling changes the connected account’s history.
+- Check the lyric editor with a local test song. Enter two lines and a
+  companion line, tap F8 on each cue, save and export. Reopen immersive
+  lyrics and click the second line. Check the resulting playback position.
+- Import a renamed example plugin. Check that disabling it removes its
+  commands from the palette and that removing it survives a restart.
+  Automated tests cover malformed files, duplicate fields, allowed actions,
+  clip boundaries and seek throttling.
+- Room tests use loopback and synthetic tracks. They cover permission checks,
+  stale queue revisions, command validation and the mobile browser controls.
+- The test suite checks RAOP module resolution, Cast discovery records,
+  media payloads, relay access checks, HTTP streaming and shutdown. These
+  checks do not need a receiver. For hardware testing use a trusted network
+  and a test track. Discover each speaker separately, select it, change
+  tracks and confirm sound. Check that other desktop apps retain their
+  outputs. Stop casting and discovery, then verify that the temporary
+  nodes are gone and the system default has not changed.

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "rehearsal",
+  "name": "Rehearsal",
+  "description": "Repeat a phrase or slow down a difficult passage.",
+  "commands": [
+    { "title": "Mark loop start", "action": "mark" },
+    { "title": "Loop from mark to here", "action": "loop" },
+    { "title": "Exit loop", "action": "clear" },
+    { "title": "Replay last five seconds", "action": "seek", "value": -5 },
+    { "title": "Slow practice", "action": "speed", "value": 0.75 },
+    { "title": "Normal speed", "action": "speed", "value": 1 }
+  ]
+}

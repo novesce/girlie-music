@@ -142,7 +142,7 @@ internal sealed class Client
                         JsonObject? Pop()
                         {
                             if (args["queued"]?.GetValue<bool>() != true) return null;
-                            var data = library.Value.Command("nextInQueue", new());
+                            var data = library.Value.Command("nextInQueue", args);
                             post("library", data, "");
                             return JsonNode.Parse(data)?["next"]?.AsObject();
                         }

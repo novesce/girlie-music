@@ -35,7 +35,10 @@ internal sealed partial class MainWindow
             Tool("Listening room", following != null ? "Following " + followingAt : room?.Active == true ? "Hosting  ·  " + requests.Count + " pending requests" :
                 "Remote control and shared song requests", "queue", OpenRoom),
             Tool("Apple playlists", "Create a playlist or add songs from Girlie", "list", () => OpenApplePlaylists()),
-            Tool("Apple Music connection", ConnectionLabel, "user", OpenApiSetup));
+            Tool("Apple Music connection", ConnectionLabel, "user", OpenApiSetup),
+            Caption("Extensions", Accent),
+            Tool("Last.fm", "Connect your account and choose what to scrobble", "user", OpenLastFm),
+            Tool("Plugins", "Manage commands and import your own", "settings", OpenPlugins));
         Dialog(new ScrollViewer { Content = panel }, 560);
     }
 
@@ -51,6 +54,7 @@ internal sealed partial class MainWindow
         room = null;
         requests.Clear();
         guestControls = false;
+        ResetRemote();
         requestsChanged?.Invoke();
     }
 
@@ -68,17 +72,9 @@ internal sealed partial class MainWindow
                     Toast("New song request in Music tools → Listening room");
                 }
             }
-            else if (command != "state")
-            {
-                if (!guestControls || Environment.TickCount64 - lastGuestCommand < 450) return null;
-                lastGuestCommand = Environment.TickCount64;
-                if (command == "toggle") Toggle();
-                else if (command == "next" || command == "previous") Advance(command == "previous");
-            }
-            return ListeningRoom.State(isLocal ? "Local playback" : TextOf(nowPlaying, "title"),
-                isLocal ? "" : TextOf(nowPlaying, "artist"), playing, guestControls, position, requests,
-                !isLocal && !apple.Preview && apple.EffectiveSpeed == 1 && FavoriteSongs.Eligible(current) ?
-                    TextOf(current, "id") : "");
+            else if (command is "cover" or "queue") return RemoteContent(command);
+            else if (command != "state" && !RemoteCommand(command, id)) return null;
+            return RemoteState();
         });
 
     private void OpenRoom()
@@ -139,7 +135,7 @@ internal sealed partial class MainWindow
             Row(8, Btn("Copy invitation", () => CopyRoom(active), "link", true),
                 Btn("Show link", () => ShowRoomLink(active)),
                 Btn("Stop room", () => { StopRoom(); CloseDialog(); }, "close")),
-            controls, Caption("Song requests", Accent), rows);
+            controls, RemotePermissions(controls), Caption("Song requests", Accent), rows);
         requestsChanged += Refresh;
         panel.DetachedFromVisualTree += (_, _) => requestsChanged -= Refresh;
         Refresh();

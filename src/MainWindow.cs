@@ -112,6 +112,8 @@ internal sealed partial class MainWindow : Window
                 UpdatePlayback();
             }
             else if (isLocal) UpdatePlayback();
+            TickLastFm();
+            TickLoop(now);
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
@@ -150,6 +152,9 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        CloseLastFm();
+        StopAirPlay();
+        CloseCast();
         apiLifetime.Cancel();
         apiLifetime.Dispose();
         StopRoom();
@@ -193,11 +198,16 @@ internal sealed partial class MainWindow : Window
     {
         var profiles = prefs["profiles"]?.DeepClone();
         var market = Market;
+        var packs = prefs["commandPlugins"]?.DeepClone();
+        var enabled = prefs["pluginEnabled"]?.DeepClone();
+        phrase = null;
         var smart = prefs["smartPlaylists"]?.DeepClone();
         var folder = (string?)prefs["folder"]; var manifest = TextOf(prefs, "manifest");
         prefs.Clear();
         foreach (var kv in Settings.Defaults()) prefs[kv.Key] = kv.Value?.DeepClone();
         prefs["profiles"] = profiles ?? new JsonArray(); prefs["market"] = market;
+        if (packs != null) prefs["commandPlugins"] = packs;
+        if (enabled != null) prefs["pluginEnabled"] = enabled;
         if (smart != null) prefs["smartPlaylists"] = smart;
         if (folder != null) prefs["folder"] = folder;
         prefs["manifest"] = manifest;

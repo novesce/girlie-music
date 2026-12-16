@@ -50,6 +50,7 @@ internal sealed partial class MainWindow
         }
         foreach (var id in Shortcuts.Keys)
         {
+            if (id.StartsWith("plugin:", StringComparison.Ordinal) && !PluginEnabled(CommandPlugin.Rehearsal)) continue;
             if (typing && id is not ("find" or "commands")) continue;
             if (!Shortcut(id).Matches(e)) continue;
             e.Handled = true;
@@ -60,6 +61,7 @@ internal sealed partial class MainWindow
 
     private void Command(string id)
     {
+        if (id.StartsWith("plugin:", StringComparison.Ordinal)) { RunPlugin(id); return; }
         switch (id)
         {
             case "find":
@@ -72,6 +74,10 @@ internal sealed partial class MainWindow
             case "toggle": Toggle(); break;
             case "tools": OpenTools(); break;
             case "studio": OpenStudio(); break;
+            case "lyricEditor": OpenLyricEditor(); break;
+            case "immersive": OpenImmersiveLyrics(); break;
+            case "plugins": OpenPlugins(); break;
+            case "lastFm": OpenLastFm(); break;
             case "lyrics": OpenListening(); break;
             case "outputs": OpenOutputs(); break;
             case "smart": ListeningTab(1); break;
@@ -127,9 +133,10 @@ internal sealed partial class MainWindow
 
     private void Palette()
     {
-        var choices = Shortcuts.Where(p => p.Key != "commands").Select(p =>
+        var choices = Shortcuts.Where(p => p.Key != "commands" &&
+            (!p.Key.StartsWith("plugin:", StringComparison.Ordinal) || PluginEnabled(CommandPlugin.Rehearsal))).Select(p =>
             (p.Key, p.Value.Name, Regex.Replace(KeyFor(p.Key).Replace("OemComma", ","), @"\bD([0-9])\b", "$1")));
-        ChoiceDialog("Commands", "Find a command or shortcut", choices, Command);
+        ChoiceDialog("Commands", "Find a command or shortcut", choices.Concat(PluginChoices()), Command);
     }
 
     private void ChooseMarket()

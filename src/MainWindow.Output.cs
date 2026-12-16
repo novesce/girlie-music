@@ -25,17 +25,23 @@ internal sealed partial class MainWindow
         var status = PageNote("", size: 13);
         List<SpatialOutput.Destination> outputs = [];
         bool busy = false, closedPanel = false;
+        var discovery = PageNote("", size: 13);
+        var start = Btn("Discover", StartAirPlay, "search");
+        var stop = Btn("Stop discovery", StopAirPlay, "stop");
         Button refresh = null!, apply = null!;
         refresh = Btn("Refresh", Refresh, "reload");
         apply = Btn("Use output", Apply, "sound", true);
         var panel = Col(14,
             Line("*,Auto", DisplayText("audio output", 30), Btn("", CloseDialog, "close", hint: "Close outputs")),
             Caption("Girlie Music only"), currentOutput, devices, detail,
-            PageNote("Choose a speaker already available to Linux. AirPlay receivers appear when your audio service exposes them as outputs. Network audio may have a delay.", size: 13),
-            status, Line("*,Auto,Auto", new Border(), refresh, apply));
+            status, Line("*,Auto,Auto", new Border(), refresh, apply),
+            PreferenceRule(), Line("*,Auto,Auto", Caption("AirPlay · RAOP"), start, stop),
+            discovery, PreferenceRule(), CastControls());
         devices.SelectionChanged += (_, _) => Update();
         panel.Loaded += (_, _) =>
         {
+            airPlayChanged += DiscoveryChanged;
+            castChanged += Refresh;
             spatial.OutputChanged += Refresh;
             spatialChanged += Update;
             Refresh();
@@ -43,6 +49,8 @@ internal sealed partial class MainWindow
         panel.Unloaded += (_, _) =>
         {
             closedPanel = true;
+            airPlayChanged -= DiscoveryChanged;
+            castChanged -= Refresh;
             spatial.OutputChanged -= Refresh;
             spatialChanged -= Update;
         };
@@ -50,6 +58,14 @@ internal sealed partial class MainWindow
 
         SpatialOutput.Destination? Choice() => devices.SelectedIndex > 0 && devices.SelectedIndex <= outputs.Count
             ? outputs[devices.SelectedIndex - 1] : null;
+        async void DiscoveryChanged()
+        {
+            Update();
+            if (preparingAirPlay) return;
+            var session = airPlay;
+            await Task.Delay(session == null ? 350 : 1800);
+            if (!closedPanel && session == airPlay && !devices.IsDropDownOpen) Refresh();
+        }
         void Update()
         {
             if (closedPanel) return;
@@ -58,16 +74,30 @@ internal sealed partial class MainWindow
             refresh.IsEnabled = !busy && !spatialBusy;
             apply.IsEnabled = devices.IsEnabled && devices.SelectedIndex >= 0 && Choice() != spatial.Output;
             detail.Text = Choice()?.Name ?? "Follow the desktop’s audio output.";
+            bool found = outputs.Any(AirPlay.Receiver);
+            start.IsVisible = airPlay == null;
+            start.IsEnabled = devices.IsEnabled && !preparingAirPlay && !found;
+            stop.IsVisible = airPlay != null;
+            stop.IsEnabled = devices.IsEnabled && !AirPlay.Receiver(spatial.Output);
+            discovery.Text = preparingAirPlay ? "Checking Avahi and PipeWire…" :
+                airPlayError != "" ? airPlayError :
+                airPlay != null && AirPlay.Receiver(spatial.Output) ? "Choose a different output before stopping discovery." :
+                found ? "Select an AirPlay speaker above and choose Use output. Network audio can have a delay." :
+                airPlay != null ? "Looking for compatible receivers. Check the same Wi-Fi network and use Refresh to search again." :
+                "Use a trusted network. Discovered receivers appear as Linux outputs until you stop discovery or quit. Choose a speaker above to route Girlie’s audio.";
         }
         async void Refresh()
         {
             if (busy || closedPanel) return;
             busy = true;
+            var prior = Choice();
+            if (cast?.Ready == true) prior = cast.Audio.Output;
             status.Text = "Checking available outputs…";
             Update();
             try
             {
                 outputs = await SpatialOutput.ListOutputs();
+                outputs.RemoveAll(d => d.Name.StartsWith("girliecast-", StringComparison.Ordinal) && d != cast?.Audio.Output);
                 status.Text = outputs.Count == 0 ? "No additional speakers available." :
                     "This selection lasts until you quit Girlie or the device disconnects.";
             }
@@ -77,9 +107,12 @@ internal sealed partial class MainWindow
                 status.Text = "Couldn’t list outputs. Check pactl and the PipeWire Pulse service.";
             }
             if (closedPanel) return;
-            devices.ItemsSource = outputs.Select(d => d.Network ? "Network · " + d.Label : d.Label)
+            devices.ItemsSource = outputs.Select(d =>
+                d.Name.StartsWith("girliecast-", StringComparison.Ordinal) ? "Google Cast · " + d.Label :
+                AirPlay.Receiver(d) ? "AirPlay · " + d.Label : d.Network ? "Network · " + d.Label : d.Label)
                 .Prepend("System default").ToArray();
-            devices.SelectedIndex = spatial.Output is { } active ? outputs.IndexOf(active) + 1 : 0;
+            devices.SelectedIndex = prior != null && outputs.Contains(prior) ? outputs.IndexOf(prior) + 1 :
+                spatial.Output is { } active ? outputs.IndexOf(active) + 1 : 0;
             busy = false;
             Update();
         }
@@ -93,6 +126,7 @@ internal sealed partial class MainWindow
             try
             {
                 await spatial.SelectOutput(target);
+                if (cast != null) CloseCast();
                 if (closedPanel || closing) return;
                 status.Text = "Selected " + (target?.Label ?? "the system default") + " for this session.";
             }

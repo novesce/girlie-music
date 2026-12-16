@@ -7,6 +7,7 @@ internal static class RoomTests
 {
     internal static async Task Run()
     {
+        RemoteTests.Run();
         static void Check(bool ok) { if (!ok) throw new Exception("Listening room check failed."); }
         Check(ListeningRoom.Private(IPAddress.Parse("172.31.0.1")));
         Check(!ListeningRoom.Private(IPAddress.Parse("172.32.0.1")));
@@ -29,11 +30,12 @@ internal static class RoomTests
         var key = url.Fragment[1..];
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = url, Timeout = TimeSpan.FromSeconds(4) };
-        async Task<HttpStatusCode> Send(string route, string? auth = null, string? song = null, string? origin = null)
+        async Task<HttpStatusCode> Send(string route, string? auth = null, string? song = null, string? origin = null, string? value = null)
         {
-            using var q = new HttpRequestMessage(route == "state" ? HttpMethod.Get : HttpMethod.Post, route);
+            using var q = new HttpRequestMessage(route is "state" or "queue" or "cover" ? HttpMethod.Get : HttpMethod.Post, route);
             if (auth != null) q.Headers.Add("X-Girlie-Key", auth);
             if (song != null) q.Headers.Add("X-Girlie-Song", song);
+            if (value != null) q.Headers.Add("X-Girlie-Value", value);
             if (origin != null) q.Headers.Add("Origin", origin);
             using var r = await client.SendAsync(q);
             if (r.IsSuccessStatusCode)
@@ -52,12 +54,25 @@ internal static class RoomTests
         Check(await Send("suggest", key, "https://example.org/song/9") == HttpStatusCode.BadRequest);
         Check(await Send("suggest", key, "file:///music") == HttpStatusCode.BadRequest);
         Check(await Send("suggest", key, "https://music.apple.com/us/music-video/123") == HttpStatusCode.BadRequest);
+        Check(await Send("queue") == HttpStatusCode.Forbidden);
+        Check(await Send("cover") == HttpStatusCode.Forbidden);
+        Check(await Send("queue", key, origin: "http://example.org") == HttpStatusCode.Forbidden);
+        foreach (var (cmd, raw) in new[] { ("volume", "-1"), ("volume", "101"), ("volume", "NaN"),
+            ("seek", "42:2.2"), ("seek", "42:604801"), ("seek", "file:9"), ("seek", "1"),
+            ("remove", "0"), ("down", key[..32] + ":500"), ("up", "1:-1"), ("play-queued", key) })
+            Check(await Send(cmd, key, value: raw) == HttpStatusCode.BadRequest);
         Check(calls.Count == 0);
         Check(await Send("state", key) == HttpStatusCode.OK);
         Check(await Send("suggest", key, "https://music.apple.com/us/album/foo/20?i=21") == HttpStatusCode.OK);
         Check(await Send("suggest", key, "42") == HttpStatusCode.OK);
         Check(await Send("next", key) == HttpStatusCode.Forbidden);
         Check(calls.SequenceEqual(["state", "suggest21", "suggest42", "next"]));
+        Check(await Send("queue", key) == HttpStatusCode.OK);
+        Check(await Send("cover", key) == HttpStatusCode.OK);
+        Check(await Send("volume", key, value: "81") == HttpStatusCode.OK);
+        Check(await Send("seek", key, value: "42:91") == HttpStatusCode.OK);
+        Check(await Send("play-queued", key, value: key[..32] + ":1") == HttpStatusCode.OK);
+        Check(calls.Skip(4).SequenceEqual(["queue", "cover", "volume81", "seek42:91", "play-queued" + key[..32] + ":1"]));
         var follow = new RoomFollow(server.Invite);
         var clock = await follow.Read(default);
         Check(clock == new RoomFollow.Clock("32", true, 12.3));

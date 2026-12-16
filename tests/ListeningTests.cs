@@ -18,6 +18,7 @@ internal static class ListeningTests
 
     internal static void Run()
     {
+        LyricDraftTests.Run();
         static void Check(bool ok, string detail)
         {
             if (!ok) throw new Exception("Listening check failed: " + detail);
@@ -36,7 +37,9 @@ internal static class ListeningTests
             string key = LyricStore.Key(new JsonObject { ["id"] = "100" });
             Check(key == LyricStore.Key(new JsonObject { ["trackId"] = "100", ["kind"] = "download" }) &&
                 LyricStore.Key(new JsonObject { ["stationId"] = "ra.123" }) == "", "linked downloads and radio");
+            long revision = LyricStore.Revision;
             store.Import(key, new MemoryStream(Encoding.UTF8.GetBytes(lrc)));
+            Check(LyricStore.Revision == revision + 1, "initial import invalidates cached cues");
             try { store.Import(key, new MemoryStream("[00:01]replacement"u8.ToArray())); throw new Exception("Lyrics overwritten."); }
             catch (IOException) { }
             foreach (var invalid in new[] { "[00:68]invalid"u8.ToArray(), new byte[262145], new byte[] { 0xff } })
@@ -44,10 +47,13 @@ internal static class ListeningTests
                 try { store.Import(key, new MemoryStream(invalid)); throw new Exception("Invalid LRC accepted"); }
                 catch (InvalidDataException) { }
             }
+            Check(LyricStore.Revision == revision + 1, "unsuccessful imports preserve cached cues");
             Check(store.Load(key).SequenceEqual(lines) && store.Load("../private/song").Length == 0, "failed import preserves copy");
             store.Import(key, new MemoryStream("[00:01]replacement"u8.ToArray()), replace: true);
             Check(store.Load(key).Single().Text == "replacement", "confirmed replacement");
+            Check(LyricStore.Revision == revision + 2, "replacement invalidates cached cues");
             store.Clear(key);
+            Check(LyricStore.Revision == revision + 3, "clear invalidates cached cues");
             Check(store.Load(key).Length == 0 && !root.EnumerateFiles().Any(), "clear imported copy");
         }
         finally { root.Delete(true); }

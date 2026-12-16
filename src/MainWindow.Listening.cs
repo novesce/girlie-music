@@ -31,9 +31,8 @@ internal sealed partial class MainWindow
 
     private Control Lyrics()
     {
-        var store = new LyricStore(Path.Combine(Environment.GetFolderPath(
-            Environment.SpecialFolder.LocalApplicationData), "girlie-music", "lyrics"));
-        string Target() => LyricStore.Key(current, direct ? lossless?.Source : null);
+        var store = LyricStorage();
+        string Target() => LyricTarget();
         LyricQuery? Catalog()
         {
             if (isLocal) return null;
@@ -72,10 +71,15 @@ internal sealed partial class MainWindow
         bool busy = false;
         int previous = -1;
         var pause = Btn("", Toggle, "play");
+        var immersive = Btn("Immersive lyrics", OpenImmersiveLyrics, "sparkle");
+        var edit = Btn("Edit & sync", OpenLyricEditor, "history");
+        var tools = Row(6, immersive, edit);
+        tools.IsEnabled = false;
         browse = Btn("Import LRC", () => Prompt(false), "open", true);
         find = Btn("Find lyrics", () => Prompt(true), "search");
         clear = Btn("Clear", () => Load(clearCopy: true), "close", hint: "Remove Girlie’s copy of these lyrics");
-        body = Rows("Auto,*", Col(8, Line("*,Auto,Auto,Auto,Auto", title, pause, find, browse, clear), note, confirmation), list);
+        body = Rows("Auto,*", Col(8, Line("*,Auto,Auto,Auto,Auto", title, pause, find, browse, clear),
+            tools, note, confirmation), list);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         void Follow()
         {
@@ -98,14 +102,15 @@ internal sealed partial class MainWindow
             busy = false;
             confirmation.IsVisible = false;
             confirmation.Children.Clear();
-            browse.IsEnabled = key != "";
+            browse.IsEnabled = tools.IsEnabled = key != "";
+            immersive.IsEnabled = lines.Length > 0;
             find.IsVisible = Catalog() != null;
             find.IsEnabled = true;
             clear.IsEnabled = lines.Length > 0;
             list.ItemsSource = lines;
             previous = -1;
             note.Text = key == "" ? "Choose a song to import lyrics. Live radio and videos are unavailable." :
-                lines.Length == 0 ? "Import a timed UTF-8 .lrc file for this song. Girlie keeps a local copy." :
+                lines.Length == 0 ? "Import an LRC file or use Edit & sync to time plain text as you listen." :
                 "Select a line to seek. Clear removes only Girlie’s copy.";
             Follow();
         }
@@ -113,7 +118,7 @@ internal sealed partial class MainWindow
         {
             if (busy || key == "") return;
             busy = true;
-            browse.IsEnabled = clear.IsEnabled = find.IsEnabled = false;
+            tools.IsEnabled = browse.IsEnabled = clear.IsEnabled = find.IsEnabled = false;
             try
             {
                 if (clearCopy) { await Task.Run(() => store.Clear(key)); lines = []; }
@@ -128,7 +133,7 @@ internal sealed partial class MainWindow
             var query = online ? Catalog() : null;
             if (online && query == null) { Ready(); return; }
             busy = true;
-            browse.IsEnabled = clear.IsEnabled = find.IsEnabled = false;
+            tools.IsEnabled = browse.IsEnabled = clear.IsEnabled = find.IsEnabled = false;
             bool replace = lines.Length > 0;
             if (query == null && !replace) { Import(false); return; }
             note.Text = query == null ? "Replace the saved lyrics for this song with another LRC file?" :
