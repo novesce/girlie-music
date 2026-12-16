@@ -52,6 +52,27 @@ Apple player adapters with simulated page and MusicKit responses.
   compare decoded PCM hashes for 16-bit WAV and 24-bit ALAC, check AAC
   conversion and verify that an existing FLAC stays byte-identical.
 
+## Firefox and spatial effects
+
+The repeatable suite covers WebDriver endpoint parsing, player origin
+checks, stream tags, stereo WAV validation, gain calibration and seeking
+when Firefox reports an infinite media duration.
+
+In a separate live check, Firefox 162 played a guest sample in headless
+mode. With an authorized Firefox session and previews disabled, Girlie
+reported protected playback of a 429-second song. Seeking to 102 seconds
+advanced past 104 seconds and the player paused. Firefox initially
+reported an infinite duration on the audio element. Girlie used the
+MusicKit playback timeline until the element exposed a finite length.
+This test used an isolated PipeWire output.
+
+A private PipeWire server with a dummy sink received tagged and untagged
+streams. Only the tagged streams moved through the effect. Switching
+effects and bypassing worked during local playback and bypassing worked
+during Firefox playback. All twelve privately supplied stereo responses
+produced finite audio in both channels when fed synthetic noise. These
+checks verify signal flow and do not measure subjective sound quality.
+
 ## Desktop checks
 
 In an isolated X11 session, the client displayed a cached Thai chart.
@@ -85,7 +106,7 @@ search, Discover, Radio, Downloads and the mini player. An isolated font
 check resolved English, French and Thai to the bundled Google Sans and
 Japanese, Chinese and Korean to Noto Sans CJK JP on the test system.
 
-## Live subscription playback
+## Earlier desktop playback checks
 
 On KDE Wayland, a cold launch with a saved Apple session followed by Play
 and Next registered only the Girlie window with the window manager.

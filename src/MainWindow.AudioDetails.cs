@@ -30,6 +30,7 @@ internal sealed partial class MainWindow
         Detail("Source", lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
             apple.Preview ? "Apple Music preview" : "Apple Music");
         Detail("Album", TextOf(current, "album"));
+        if (spatial.Selected != "") Detail("Stereo effect", Path.GetFileNameWithoutExtension(spatial.Selected));
         if (duration > 0) Detail("Duration", TimeText(duration));
         if (isLocal)
         {

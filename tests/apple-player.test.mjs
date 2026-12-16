@@ -117,3 +117,21 @@ test('reconnecting does not duplicate event handlers or lose the playing element
     assert.equal(frame.girlie, api);
     assert.equal(listeners, 2);
 });
+
+test('seeking a protected Gecko stream with an infinite media timeline uses MusicKit bounds', () => {
+    const { api, elements, Audio } = page();
+    const song = new Audio(Infinity, true);
+    elements.set('audio', [song]);
+    song.play();
+    assert.equal(api.read(.6, false).duration, 0);
+    assert.equal(api.control('seek', 102), false);
+    assert.equal(api.control('seek', 102, 429), true);
+    assert.equal(song.currentTime, 102);
+    assert.equal(api.control('seek', 500, 429), true);
+    assert.equal(song.currentTime, 429);
+    song.mediaKeys = null;
+    assert.equal(api.control('seek', 102, 429), false);
+    song.duration = 90;
+    assert.equal(api.control('seek', 102, 429), true);
+    assert.equal(song.currentTime, 90);
+});

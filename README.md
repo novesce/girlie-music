@@ -7,9 +7,9 @@ your own lossless audio and save FLAC files for offline listening.
 
 The desktop interface, library, queue, downloads and MPRIS controls are
 written in C# with .NET 10 and Avalonia. Apple Music playback uses a
-sandboxed Chrome process with small JavaScript adapters. Ordinary audio
+dedicated Firefox process with the Gecko engine and small JavaScript adapters. Ordinary audio
 plays without a browser window. Direct audio links and offline files use
-libmpv and work without Chrome or an Apple Account. Girlie runs without
+libmpv and work without Firefox or an Apple Account. Girlie runs without
 Kapple Music or its engine.
 
 ## Install on Arch Linux or CachyOS
@@ -18,15 +18,14 @@ The installer targets **Linux x86-64**. Use an X11 desktop or enable
 XWayland on Wayland. Install the build and playback dependencies first.
 
 ```bash
-sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
+sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus firefox util-linux fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
 ```
 
-For Apple Music streaming, install Google Chrome separately. On Arch with
-an AUR helper such as `yay`, run the following as your desktop user.
-
-```bash
-yay -S google-chrome
-```
+Spatial effects are optional. They use PipeWire's built-in stereo
+convolver, `pw-cli` and `pactl`. On an existing PipeWire desktop, check
+that `pipewire`, `pipewire-pulse` and `libpulse` are installed. For
+Apple Music, use an up-to-date Firefox build with WebDriver BiDi and
+protected media support. This release was tested with Firefox 162.
 
 Build, test and install Girlie Music under your home directory.
 
@@ -55,8 +54,8 @@ No global font settings are changed.
 
 1. Click **Sign in** or start with `~/.local/bin/girlie-music --sign-in`.
    Enter your Apple Account details and verification code only in Apple’s
-   sign-in form. Girlie uses a dedicated Chrome profile. Signing in to
-   another browser or your regular Chrome profile leaves this session
+   sign-in form. Girlie uses a dedicated Firefox profile. Signing in to
+   another browser or your regular Firefox profile leaves this session
    unchanged. After sign-in, Girlie closes the Apple window and reopens
    your session in the background. If a session expires, Girlie prompts
    you inside the app. Click **Sign in** to open Apple’s form.
@@ -113,22 +112,47 @@ in that region.
 To opt in, open **Preferences → Playback → Allow Apple Music previews**.
 If you see a preview or a sign-in error, check that **Apple Library**
 shows your own songs, confirm your subscription and try another song.
-If the player closed, reopen **Apple Library**. For playback issues with
-Chromium, try Google Chrome with protected content enabled.
+If the player closed, reopen **Apple Library**. The first launch can
+take a little longer while Firefox downloads its Widevine component.
+Girlie enables [protected media](https://support.mozilla.org/en-US/kb/enable-drm)
+in its dedicated profile. It leaves your normal Firefox profile alone.
+If you previously signed in using Girlie’s Chrome player, sign in again
+unless you already used Girlie’s separate Firefox profile. Girlie does
+not transfer cookies between browsers.
 
-Girlie checks common Chrome locations including `/opt/google/chrome/chrome`,
-`/usr/bin/google-chrome-stable` and `~/.local/opt/girlie-chrome/chrome`.
-It falls back to `/usr/bin/chromium` if present. To select a different
-installation, point `GIRLIE_CHROME` at the executable.
-Keep your browser updated. If you installed a private copy manually,
-update that copy yourself or switch to a package-managed installation.
+Girlie starts `/usr/bin/firefox` by default. For a different installation,
+point `GIRLIE_FIREFOX` at the executable.
 
 ```bash
-GIRLIE_CHROME=/absolute/path/to/chrome ~/.local/bin/girlie-music --sign-in
+GIRLIE_FIREFOX=/absolute/path/to/firefox ~/.local/bin/girlie-music --sign-in
 ```
 
-Chrome, Apple credentials, protected audio and content decryption modules
-are not bundled. Changes to Apple’s web player can affect compatibility.
+Girlie starts Firefox with a temporary [WebDriver BiDi listener](https://firefox-source-docs.mozilla.org/remote/Security.html)
+on the loopback interface. Only run the desktop player in a trusted
+local session. Girlie checks the Firefox process ID before navigating,
+controls only its own top-level Apple Music tab and closes that Firefox
+process when you quit. It never attaches to a sign-in frame. Firefox,
+Apple credentials, protected audio and decryption modules are not bundled.
+
+## Spatial effects
+
+Press **Ctrl+,** and open **Spatial effects**. Choose **Import WAV** to
+add one or more stereo impulse responses, then select an effect in the
+list. **Bypass** returns to ordinary output. The setting starts off and
+Girlie remembers changes on this computer. **Ctrl+I** shows the selected
+effect alongside the playing track’s source information.
+
+Use a stereo RIFF WAV up to four seconds long, sampled at 44.1–192 kHz
+in 16-, 24- or 32-bit PCM or 32-bit float. The importer skips duplicate
+filenames. The files stay on your computer. No commercial impulse files
+are distributed with Girlie.
+
+The filter applies separate left and right convolution with a shared
+gain estimate for headroom. Start at a comfortable volume when comparing
+effects. This is a stereo listening effect. It does not decode Dolby
+Atmos objects or select Apple's binaural mix. When enabled, Girlie
+starts a temporary PipeWire sink and routes its own Firefox and local
+playback through it. Your system default stays unchanged.
 
 ## Stream lossless audio
 
@@ -308,7 +332,8 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | --- | --- |
 | Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
 | Local playlists, favorites, queue and history | `~/.local/share/girlie-music/library.json` |
-| Dedicated Chrome profile and Apple session | `~/.local/share/girlie-music/player/` |
+| Dedicated Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
+| Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
 | Installed builds | `~/.local/lib/girlie-music/releases/` |
 

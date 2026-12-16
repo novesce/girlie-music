@@ -294,3 +294,21 @@ test('only the public catalog ID crosses back when titles differ by region', () 
     kit.nowPlayingItem = { id: 'i.library-item' };
     assert.equal(api.read(1, '', false).catalogId, '');
 });
+
+test('only a signed-in non-preview player provides a fallback song timeline', () => {
+    const { api, kit } = fixture();
+    const read = () => api.read(0, '', false).songDuration;
+    kit.currentPlaybackDuration = 429;
+    kit.nowPlayingItem = { id: '123', attributes: { durationInMillis: 500000 } };
+    assert.equal(read(), undefined);
+    kit.isAuthorized = true;
+    assert.equal(read(), 429);
+    kit.previewOnly = true;
+    assert.equal(read(), undefined);
+    kit.previewOnly = false;
+    kit.nowPlayingItem.isPreview = true;
+    assert.equal(read(), undefined);
+    kit.nowPlayingItem.isPreview = false;
+    kit.currentPlaybackDuration = Infinity;
+    assert.equal(read(), undefined);
+});

@@ -1,121 +1,91 @@
 // SPDX-License-Identifier: GPL-3.0-only
-using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
-// Only the child we launched, over inherited pipes. No open port or access to
-// the user's browsing profile. We never attach to popups or sign-in frames.
 internal sealed class MusicSurface : IMusicSurface
 {
     private readonly SemaphoreSlim navigation = new(1);
-    private Connection? connection;
-    private string? session, frame;
-    private int? world;
+    private FirefoxConnection? connection;
+    private string? tab;
     private bool musicPage, disposed;
     public bool Interactive { get; private set; }
     private int document;
     public event Action? DocumentChanged;
-    public bool IsOpen => connection?.Running == true && session != null;
+    public bool IsOpen => connection?.Running == true && tab != null;
 
     internal static bool IsMusic(string url) => Uri.TryCreate(url, UriKind.Absolute, out var parsed)
         && parsed.Scheme == "https" && parsed.Host == "music.apple.com" && parsed.IsDefaultPort
         && parsed.UserInfo.Length == 0 && url.StartsWith("https://music.apple.com/", StringComparison.OrdinalIgnoreCase);
 
-    internal static string Chrome()
+    private static string Firefox()
     {
-        string? custom = Environment.GetEnvironmentVariable("GIRLIE_CHROME");
-        if (!string.IsNullOrEmpty(custom))
-            return Path.IsPathFullyQualified(custom) && File.Exists(custom) ? custom
-                : throw new FileNotFoundException("Check the absolute browser path in GIRLIE_CHROME.");
-        string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".local", "opt", "girlie-chrome", "chrome");
-        return new[] { "/opt/google/chrome/chrome", "/usr/bin/google-chrome-stable", "/usr/bin/google-chrome",
-            local, "/usr/bin/chromium" }.FirstOrDefault(File.Exists)
-            ?? throw new FileNotFoundException("Install Google Chrome for Apple Music or set GIRLIE_CHROME.");
+        var path = Environment.GetEnvironmentVariable("GIRLIE_FIREFOX");
+        if (string.IsNullOrEmpty(path)) path = "/usr/bin/firefox";
+        return Path.IsPathFullyQualified(path) && File.Exists(path) ? path
+            : throw new FileNotFoundException("Install Firefox or check GIRLIE_FIREFOX.");
     }
 
-    private async Task<bool> Start(string url, bool interactive)
+    private static string Profile()
     {
-        if (IsOpen && Interactive == interactive) return false;
-        // Only one process may own the dedicated profile. Finish closing the
-        // previous one before switching between sign-in and playback modes.
-        if (connection != null)
-        {
-            var previous = connection;
-            connection = null;
-            session = frame = null;
-            await previous.DisposeAsync();
-            ObjectDisposedException.ThrowIf(disposed, this);
-        }
-        Interactive = interactive;
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "girlie-music", "player");
+            "girlie-music", "firefox");
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var context = SynchronizationContext.Current;
-        // Chrome may translate --app=about:blank to its regular new-tab page.
-        // Only the public home page goes on the command line. Song links and
-        // their query strings are sent through the private pipe.
-        var path = new Uri(url).AbsolutePath;
-        var home = path.Length == 8 && path.EndsWith("/home", StringComparison.Ordinal) &&
-            char.IsAsciiLetterLower(path[1]) && char.IsAsciiLetterLower(path[2])
-            ? "https://music.apple.com" + path : "https://music.apple.com/";
-        var c = new Connection(Chrome(), profile, home, interactive);
+        // Only initialize the dedicated player. Preserve an existing custom user.js.
+        var file = new FileInfo(Path.Combine(profile, "user.js"));
+        if (file.LinkTarget != null) throw new IOException();
+        if (!file.Exists || file.Length == 0)
+            File.WriteAllText(file.FullName, """
+                user_pref("browser.shell.checkDefaultBrowser", false);
+                user_pref("browser.startup.page", 0);
+                user_pref("browser.aboutwelcome.enabled", false);
+                user_pref("browser.startup.homepage_override.mstone", "ignore");
+                user_pref("browser.newtabpage.enabled", false);
+                user_pref("browser.tabs.warnOnClose", false);
+                user_pref("media.hardwaremediakeys.enabled", false);
+                user_pref("media.eme.enabled", true);
+                """);
+        return profile;
+    }
+
+    private async Task Start(bool interactive)
+    {
+        if (IsOpen && Interactive == interactive) return;
+        // Finish closing the previous mode before reusing its profile.
+        await Close();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        Interactive = interactive;
+        var ui = SynchronizationContext.Current;
+        var c = new FirefoxConnection(Firefox(), Profile(), interactive);
         connection = c;
-        session = frame = null;
-        musicPage = false;
-        world = null;
-        void Handle(string method, JsonObject parameters, string? source)
+        void Handle(string method, JsonObject args)
         {
             if (disposed || c != connection) return;
-            if (method == "Disconnected" || (method == "Target.detachedFromTarget" && (string?)parameters["sessionId"] == session))
-            {
-                session = null;
-                frame = null;
-                musicPage = false;
-                world = null;
-                document++;
-                DocumentChanged?.Invoke();
-            }
-            else if (method == "Page.frameNavigated" && source == session && parameters["frame"] is JsonObject f && f["parentId"] == null)
-            {
-                frame = (string?)f["id"];
-                world = null;
-                musicPage = IsMusic((string?)f["url"] ?? "");
-                document++;
-                DocumentChanged?.Invoke();
-            }
+            if (method == "Disconnected") tab = null;
+            else if (tab == null || (string?)args["context"] != tab) return;
+            else if (method == "browsingContext.contextDestroyed") tab = null;
+            else if (method != "browsingContext.navigationCommitted") return;
+            musicPage = tab != null && IsMusic((string?)args["url"] ?? "");
+            document++;
+            DocumentChanged?.Invoke();
+            if (tab == null) _ = CloseDisconnected(c);
         }
-        c.Message += (method, data, source) =>
+        c.Message += (method, args) =>
         {
-            if (context != null) context.Post(_ => Handle(method, data, source), null);
-            else Handle(method, data, source);
+            if (ui != null) ui.Post(_ => Handle(method, args), null);
+            else Handle(method, args);
         };
-        var watch = Stopwatch.StartNew();
-        while (watch.Elapsed.TotalSeconds < 12)
+        await c.Connect();
+        var tree = await c.Call("browsingContext.getTree", new { maxDepth = 0 });
+        // Never select a popup, account page, existing tab or sign-in frame.
+        var blank = tree["contexts"]!.AsArray().OfType<JsonObject>().FirstOrDefault(t =>
+            (string?)t["url"] == "about:blank" && t["originalOpener"] == null && t["parent"] == null);
+        tab = (string?)blank?["context"] ?? throw new IOException("Couldn’t open the Firefox player tab.");
+        await c.Call("session.subscribe", new
         {
-            var targets = (await c.Call("Target.getTargets"))["targetInfos"]!.AsArray();
-            var target = targets.OfType<JsonObject>().FirstOrDefault(t => (string?)t["type"] == "page" &&
-                t["openerId"] == null && IsMusic((string?)t["url"] ?? ""));
-            if (target != null)
-            {
-                var targetId = (string)target["targetId"]!;
-                session = (string)(await c.Call("Target.attachToTarget", new { targetId, flatten = true }))["sessionId"]!;
-                await c.Call("Page.enable", null, session);
-                // The home document may have committed before Page.enable.
-                if (frame == null)
-                {
-                    var tree = await c.Call("Page.getFrameTree", null, session);
-                    if (frame == null && tree["frameTree"] is JsonObject root)
-                        Handle("Page.frameNavigated", root, session);
-                }
-                return musicPage && url == home;
-            }
-            await Task.Delay(100);
-        }
-        throw new IOException("Close any other Girlie Music player windows and try again.");
+            events = new[] { "browsingContext.navigationCommitted", "browsingContext.contextDestroyed" },
+            contexts = new[] { tab }
+        });
     }
 
     public async Task Navigate(string url, bool interactive)
@@ -125,180 +95,62 @@ internal sealed class MusicSurface : IMusicSurface
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            if (await Start(url, interactive)) return;
-            var c = connection!;
-            int before = document;
-            var result = await c.Call("Page.navigate", new { url }, session);
-            if (result["errorText"] != null) throw new IOException("Could not load Apple Music.");
-            // Same-document navigation has no new loader or execution context.
-            if (result["loaderId"] == null && musicPage) return;
-            var watch = Stopwatch.StartNew();
-            while (IsOpen && !disposed && watch.Elapsed.TotalSeconds < 22)
-            {
-                if (document != before && musicPage) return;
-                await Task.Delay(75);
-            }
-            throw new IOException("Apple Music did not respond. Check your connection and retry.");
+            await Start(interactive);
+            await connection!.Call("browsingContext.navigate", new { context = tab, url, wait = "interactive" });
         }
+        catch { await Close(); throw; }
         finally { navigation.Release(); }
     }
 
     public async Task<JsonNode?> Evaluate(string script, bool isolated = false)
     {
-        if (!IsOpen || !musicPage || frame == null || disposed) return null;
+        if (!IsOpen || !musicPage || disposed) return null;
         int before = document;
-        var c = connection!;
-        var args = new JsonObject
+        var target = new JsonObject { ["context"] = tab };
+        if (isolated) target["sandbox"] = "Girlie.Transport";
+        var response = await connection!.Call("script.evaluate", new
         {
-            ["expression"] = "if (location.origin === 'https://music.apple.com' && window === window.top) {\n" + script + "\n}",
-            ["returnByValue"] = true,
-            ["silent"] = true,
-            ["userGesture"] = true,
-            ["timeout"] = 5000
-        };
-        if (isolated)
-        {
-            if (world == null)
-            {
-                var result = await c.Call("Page.createIsolatedWorld", new { frameId = frame, worldName = "Girlie.Transport" }, session);
-                if (before != document) return null;
-                world = (int?)result["executionContextId"];
-            }
-            if (world == null) return null;
-            args["contextId"] = world;
-        }
-        var reply = await c.Call("Runtime.evaluate", args, session);
-        if (before != document || !musicPage || reply["exceptionDetails"] != null) return null;
-        return reply["result"]?["value"];
+            target, awaitPromise = false, userActivation = true,
+            expression = "(location.origin === 'https://music.apple.com' && window === window.top) ? JSON.stringify((\n" +
+                         script + "\n)) : null"
+        });
+        if (before != document || !musicPage || disposed || (string?)response["type"] != "success" ||
+            (string?)response["result"]?["type"] != "string") return null;
+        return JsonNode.Parse((string)response["result"]!["value"]!);
     }
 
     public async Task Show()
     {
         if (disposed || !IsOpen || !Interactive) return;
-        await connection!.Call("Page.bringToFront", null, session);
+        await connection!.Call("browsingContext.activate", new { context = tab });
     }
+
+    private async Task Close()
+    {
+        var old = connection;
+        connection = null;
+        tab = null;
+        musicPage = false;
+        document++;
+        if (old != null) await old.DisposeAsync();
+    }
+
+    private async Task CloseDisconnected(FirefoxConnection source)
+    {
+        // A popup can outlive the player tab. Never leave a hidden player
+        // behind, or tear down a replacement launched during recovery.
+        await Task.Yield();
+        await navigation.WaitAsync();
+        try { if (source == connection) await Close(); }
+        finally { navigation.Release(); }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (disposed) return;
         disposed = true;
-        if (connection != null) await connection.DisposeAsync();
-    }
-
-    private sealed class Connection : IAsyncDisposable
-    {
-        private readonly Process child;
-        private readonly SemaphoreSlim writer = new(1);
-        private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonObject>> pending = new();
-        private int sequence;
-        private volatile bool closed;
-        public bool Running => !closed && !child.HasExited;
-        public event Action<string, JsonObject, string?>? Message;
-
-        public Connection(string executable, string profile, string home, bool interactive)
-        {
-            // Chrome uses file descriptors 3 and 4. This fixed shell command
-            // only duplicates pipes. All paths and options are positional args.
-            var start = new ProcessStartInfo("/bin/sh")
-            {
-                UseShellExecute = false,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = "/"
-            };
-            foreach (string arg in new[] {
-                "-c", "exec 3<&0 4>&1 </dev/null >/dev/null; exec \"$@\"", "girlie-player", executable,
-                "--user-data-dir=" + profile, "--remote-debugging-pipe", "--app=" + home, "--disable-extensions",
-                "--no-first-run", "--no-default-browser-check", "--disable-background-mode", "--disable-sync",
-                "--disable-features=HardwareMediaKeyHandling", "--window-size=1100,760",
-                "--class=GirliePlayer", "--gtk-version=3", interactive ? "--ozone-platform=x11" : "--headless"
-            }) start.ArgumentList.Add(arg);
-            child = Process.Start(start) ?? throw new IOException("Could not start the Apple Music player.");
-            _ = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
-            _ = Task.Run(Read);
-        }
-
-        public async Task<JsonObject> Call(string method, object? args = null, string? session = null)
-        {
-            if (!Running) throw new IOException("Apple Music player closed.");
-            var id = Interlocked.Increment(ref sequence);
-            var payload = JsonSerializer.SerializeToUtf8Bytes(new { id, method, @params = args ?? new { }, sessionId = session },
-                WireOptions);
-            var reply = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
-            pending[id] = reply;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-            try
-            {
-                await writer.WaitAsync(timeout.Token).ConfigureAwait(false);
-                try
-                {
-                    var stream = child.StandardInput.BaseStream;
-                    await stream.WriteAsync(payload, timeout.Token).ConfigureAwait(false);
-                    await stream.WriteAsync(Terminator, timeout.Token).ConfigureAwait(false);
-                    await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
-                }
-                finally { writer.Release(); }
-                return await reply.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-            }
-            finally { pending.TryRemove(id, out _); }
-        }
-        private static readonly JsonSerializerOptions WireOptions = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
-        private static readonly byte[] Terminator = [0];
-
-        private async Task Read()
-        {
-            try
-            {
-                using var message = new MemoryStream();
-                byte[] buffer = new byte[32768];
-                while (true)
-                {
-                    int length = await child.StandardOutput.BaseStream.ReadAsync(buffer);
-                    if (length == 0) return;
-                    for (int start = 0; start < length;)
-                    {
-                        int end = Array.IndexOf(buffer, (byte)0, start, length - start);
-                        message.Write(buffer, start, (end < 0 ? length : end) - start);
-                        if (message.Length > 8 * 1024 * 1024) throw new InvalidDataException();
-                        if (end < 0) break;
-                        Dispatch(message.GetBuffer().AsSpan(0, (int)message.Length));
-                        message.SetLength(0);
-                        start = end + 1;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or JsonException or InvalidDataException) { }
-            finally
-            {
-                closed = true;
-                foreach (var call in pending.Values) call.TrySetException(new IOException("Apple Music player closed."));
-                Message?.Invoke("Disconnected", new(), null);
-            }
-        }
-        private void Dispatch(ReadOnlySpan<byte> bytes)
-        {
-            if (JsonNode.Parse(bytes) is not JsonObject json) return;
-            if (json["id"] is JsonValue id && pending.TryRemove((int)id, out var pendingCall))
-            {
-                if (json["error"] != null) pendingCall.TrySetException(new IOException("The Apple Music window could not complete the operation."));
-                else pendingCall.TrySetResult(json["result"]?.AsObject() ?? new());
-            }
-            else if ((string?)json["method"] is "Page.frameNavigated" or "Target.detachedFromTarget")
-                Message?.Invoke((string)json["method"]!, json["params"]!.AsObject(), (string?)json["sessionId"]);
-        }
-        public async ValueTask DisposeAsync()
-        {
-            try
-            {
-                if (Running) await Call("Browser.close").WaitAsync(TimeSpan.FromSeconds(2));
-            }
-            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or InvalidOperationException) { }
-            child.StandardInput.Close();
-            if (!child.HasExited && !child.WaitForExit(1000))
-            {
-                try { child.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            }
-            child.Dispose();
-        }
+        await navigation.WaitAsync();
+        try { await Close(); }
+        finally { navigation.Release(); }
     }
 }

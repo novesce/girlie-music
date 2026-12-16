@@ -54,15 +54,16 @@
         if (event.target === recentAudio) ended = true;
     }, true);
     globalThis.girlie = {
-        control(action, value) {
+        control(action, value, songDuration = 0) {
             const a = audio();
             if (action === 'volume') { setVolume(value); return true; }
             if (action === 'next' || action === 'previous')
                 return click(one('.playback-controls .' + action + ' button.skip__button'));
             if (!a) return false;
             if (action === 'seek') {
-                if (!Number.isFinite(a.duration)) return false;
-                a.currentTime = Math.max(0, Math.min(value, a.duration));
+                const length = Number.isFinite(a.duration) ? a.duration : a.mediaKeys ? songDuration : 0;
+                if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(value)) return false;
+                a.currentTime = Math.max(0, Math.min(value, length));
             } else if (action === 'pause' || !a.paused) {
                 a.pause();
             } else {

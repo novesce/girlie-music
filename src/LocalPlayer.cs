@@ -22,6 +22,20 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     private Action? replay;
     private bool paused, loaded, faulted;
     private double duration, volume = 0.7;
+    private string device = "auto";
+
+    public void SetSpatialSink(string sink)
+    {
+        lock (gate)
+        {
+            if (silent || disposed) return;
+            string next = sink == "" ? "auto" : "pipewire/" + sink;
+            if (next == device) return;
+            if (handle != 0 && mpv_set_property_string(handle, "audio-device", next) < 0 && next != "auto")
+                throw new IOException("Could not select spatial output.");
+            device = next;
+        }
+    }
     private (int SampleRate, int Channels) format;
     public (int SampleRate, int Channels) Format { get { lock (gate) return format; } }
 
@@ -71,6 +85,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             Option("audio-client-name", "Girlie Music");
             Option("volume", (volume * 100).ToString(CultureInfo.InvariantCulture));
             if (silent) Option("ao", "null");
+            else if (device != "auto") Option("audio-device", device);
             if (mpv_initialize(handle) < 0) throw new InvalidOperationException();
             stream.Register(handle);
             events = new Thread(Receive) { IsBackground = true, Name = "Girlie local audio" };

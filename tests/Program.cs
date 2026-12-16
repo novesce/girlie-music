@@ -1,5 +1,7 @@
 using GirlieMusic;
 LibraryTests.Run();
+ImpulseResponseTests.Run();
+PlayerOutputTests.Run();
 ThemeTests.Run();
 AppleCollectionTests.Run();
 CatalogTests.Run();

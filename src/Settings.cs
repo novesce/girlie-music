@@ -14,6 +14,7 @@ internal static class Settings
         ["market"] = "th",
         ["accent"] = "#ffadd3",
         ["level"] = .7,
+        ["impulse"] = "",
         ["scalePercent"] = 100,
         ["compact"] = false,
         ["showHero"] = true,

@@ -89,6 +89,7 @@ internal sealed partial class MainWindow : Window
                 if (isLocal && !closing && !loading && !playing && lossless?.Failed != true) Advance(false, true);
             }),
             message => Dispatcher.UIThread.Post(() => LocalFailure(message)));
+        spatial = new SpatialOutput(local.SetSpatialSink, SpatialLost);
         media = new DesktopMedia((action, value) => Dispatcher.UIThread.Post(() => MediaCommand(action, value)));
         apple.Changed += PlayerChanged;
         apple.Issue += Toast;
@@ -128,6 +129,7 @@ internal sealed partial class MainWindow : Window
             Send("library"); RefreshDownloads();
             ReloadSources();
             pulse.Start();
+            if (TextOf(prefs, "impulse") is { Length: > 0 } ir) SelectImpulse(ir);
             if (offlineStart) return;
             FetchCharts();
             if (signIn) SignIn();
@@ -148,6 +150,7 @@ internal sealed partial class MainWindow : Window
         Settings.Write(prefs);
         media.Dispose();
         ReleaseLocal();
+        spatial.Dispose();
         local.Dispose();
         try { await Task.WhenAll(apple.DisposeAsync().AsTask(), client.Close()).WaitAsync(TimeSpan.FromSeconds(7)); }
         catch (Exception) { /* Exit even if an external process has stopped responding. */ }
@@ -181,6 +184,7 @@ internal sealed partial class MainWindow : Window
         prefs["profiles"] = profiles ?? new JsonArray(); prefs["market"] = market; prefs["restoreApple"] = restore;
         if (folder != null) prefs["folder"] = folder;
         prefs["manifest"] = manifest;
+        SelectImpulse("");
         volume = .7; shuffle = false; repeat = 0; ApplySettings();
     }
     private void Send(string topic, object? data = null, LosslessTrack? reuse = null)

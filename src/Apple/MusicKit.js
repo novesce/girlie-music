@@ -137,6 +137,11 @@
             // Use only a numeric catalog ID to match the original selection.
             const catalogId = catalog(m.nowPlayingItem);
             const status = {authorized: m.isAuthorized, phase, serial: last, storefront, catalogId};
+            // Gecko can report Infinity on the media element for an on-demand
+            // encrypted stream. Use the current player timeline, never the
+            // advertised catalog length, which could conceal a preview.
+            if (m.isAuthorized && !selectedVideo && !m.previewOnly && !m.nowPlayingItem?.isPreview &&
+                seconds(m.currentPlaybackDuration)) status.songDuration = m.currentPlaybackDuration;
             const video = currentVideo(m);
             if (video && phase === 'started') {
                 const level = Number.isFinite(volume) ? Math.max(0, Math.min(volume, 1)) : null;

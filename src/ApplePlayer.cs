@@ -154,7 +154,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
             catch (Exception)
             {
                 if (!lifetime.IsCancellationRequested)
-                    Fail("Apple Music couldn’t open. Check your connection and browser installation, then retry.");
+                    Fail("Apple Music couldn’t open. Check your connection and Firefox installation, then retry.");
             }
         }
         finally
@@ -294,7 +294,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         {
             var ok = IsVideo
                 ? await surface.Evaluate($"globalThis.girlieKit?.videoControl('{command}',{Number(value)})")
-                : await surface.Evaluate($"globalThis.girlie?.control('{command}',{Number(value)})", true);
+                : await surface.Evaluate($"globalThis.girlie?.control('{command}',{Number(value)},{Number(Duration)})", true);
             if ((bool?)ok != true && command != "pause") Issue?.Invoke("Apple Music is not ready. Choose a song first.");
         }
         catch (Exception) { if (command != "pause") Issue?.Invoke("Apple Music is unavailable. Try again."); }
@@ -477,6 +477,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
 
         // Ignore unrelated audio and animation elements on the Apple page.
         if (IsVideo) media = status["video"] as JsonObject ?? new();
+        else if (!IsStation && Authorized && (bool?)media["protectedAudio"] == true &&
+                 (double?)media["duration"] == 0 && (double?)status["songDuration"] is > 0 and var length)
+            media["duration"] = length;
         if (pending)
         {
             Publish();
