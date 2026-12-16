@@ -2,6 +2,8 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 
 namespace GirlieMusic;
@@ -135,12 +137,77 @@ internal sealed partial class MainWindow
         }
         var panel = Col(14, heading, Caption("Hosting  ·  " + new Uri(active.Invite).Authority, Accent),
             PageNote("Only share this link with trusted guests. Closing this panel keeps the room open."),
-            Row(8, Btn("Copy invitation", () => Copy(active.Invite), "link", true),
+            Row(8, Btn("Copy invitation", () => CopyRoom(active), "link", true),
+                Btn("Show link", () => ShowRoomLink(active)),
                 Btn("Stop room", () => { StopRoom(); CloseDialog(); }, "close")),
             controls, Caption("Song requests", Accent), rows);
         requestsChanged += Refresh;
         panel.DetachedFromVisualTree += (_, _) => requestsChanged -= Refresh;
         Refresh();
         Dialog(new ScrollViewer { Content = panel }, 560);
+    }
+
+    private async void CopyRoom(ListeningRoom active)
+    {
+        if (room != active || !active.Active) return;
+        bool copied = false;
+        try
+        {
+            if (Clipboard != null)
+            {
+                await Clipboard.SetTextAsync(active.Invite);
+                copied = await Clipboard.TryGetTextAsync().WaitAsync(TimeSpan.FromSeconds(2)) == active.Invite;
+            }
+        }
+        catch (Exception) { }
+        if (room == active && active.Active)
+            Toast(copied ? "Invitation copied" : "Clipboard unavailable. Use Show link to share the invitation.");
+    }
+
+    private async void ShowRoomLink(ListeningRoom active)
+    {
+        if (room != active || !active.Active) { OpenRoom(); return; }
+        bool localOnly = new Uri(active.Invite).IsLoopback;
+        var field = Input("");
+        field.Text = active.Invite;
+        field.IsReadOnly = true;
+        field.TextWrapping = Avalonia.Media.TextWrapping.Wrap;
+        field.Height = 92;
+        AutomationProperties.SetName(field, "Private room invitation");
+        var picture = new Image { HorizontalAlignment = HorizontalAlignment.Center };
+        var note = PageNote(localOnly ? "This link only works on this PC. To invite a phone, stop the room and host on a local network address." :
+            "Share only with trusted guests. Stop the room to revoke access.", size: 13);
+        var body = Col(12,
+            Line("*,Auto", DisplayText("room invitation", 29), Btn("", OpenRoom, "close", hint: "Back to room")),
+            picture, field, note,
+            Row(6, Btn("Copy invitation", () => CopyRoom(active), "link", true), Btn("Back to room", OpenRoom)));
+        var stop = new CancellationTokenSource();
+        Bitmap? image = null;
+        void CheckRoom() { if (room != active) CloseDialog(); }
+        requestsChanged += CheckRoom;
+        body.DetachedFromVisualTree += (_, _) =>
+        {
+            requestsChanged -= CheckRoom;
+            stop.Cancel();
+            stop.Dispose();
+            image?.Dispose();
+        };
+        Dialog(new ScrollViewer { Content = body }, 510);
+        if (localOnly) return;
+        var token = stop.Token;
+        try
+        {
+            if (!RoomInvitation.CanDraw) throw new IOException();
+            var bytes = await RoomInvitation.Draw(active.Invite, token);
+            if (token.IsCancellationRequested) return;
+            using var data = new MemoryStream(bytes);
+            image = new Bitmap(data);
+            picture.Width = picture.Height = image.PixelSize.Width;
+            picture.Source = image;
+        }
+        catch (Exception)
+        {
+            if (!token.IsCancellationRequested) note.Text = "Use the link above. Install qrencode for a scannable invitation.";
+        }
     }
 }

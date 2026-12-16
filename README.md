@@ -300,7 +300,10 @@ in Preferences to stop recording new plays.
 1. Open **Music tools → Listening room**. The default works only on this
    PC. To let someone join over the same trusted network, select a private
    IPv4 address and choose **Start room**.
-2. Copy the invitation and open it on the other device. Anyone with the
+2. Copy the invitation or use **Show link**. Network rooms also display
+   a QR code when the optional `qrencode` package is installed. Girlie
+   generates the image locally. Open the link on the other device.
+   Anyone with the
    invitation can see the current Apple track and suggest Apple song links
    or catalog IDs. Local titles are hidden. Invitations and requests use
    unencrypted HTTP. Keep the link private.

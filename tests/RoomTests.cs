@@ -19,6 +19,12 @@ internal static class RoomTests
             return Task.FromResult<string?>(cmd == "next" ? null :
                 ListeningRoom.State("a < b", "artist", true, false, 12.3, ["21"], "32"));
         });
+        if (RoomInvitation.CanDraw)
+        {
+            var png = await RoomInvitation.Draw(server.Invite, default);
+            Check(png.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }));
+            Check(!System.Text.Encoding.ASCII.GetString(png).Contains(server.Invite));
+        }
         var url = new Uri(server.Invite);
         var key = url.Fragment[1..];
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false })
