@@ -31,13 +31,13 @@ internal sealed partial class MainWindow
             ["artist"] = "Apple Music Radio",
             ["url"] = $"https://music.apple.com/{Market}/station/{entry.Id}"
         }).ToList();
-        bool busy = loadingCollection == stations || apple.Checking;
+        bool busy = loadingCollection == stations;
         var title = Col(2, Caption("Apple Music", Accent), DisplayText("live radio", 42));
-        var action = authorized ? Btn("Refresh", () => FetchStations(), "reload") : Btn("Sign in", SignIn, "user", true);
+        var action = ApiConnected ? Btn("Refresh", () => FetchStations(), "reload") : Btn("Set up API", OpenApiSetup, "user", true);
         action.IsEnabled = !busy;
         var header = Col(8, Line("*,Auto", title, action));
         string message = busy ? "Checking your regional lineup…" : stations.Error != "" ? stations.Error :
-            !authorized ? "Sign in to listen and see stations available in your region." : "";
+            !ApiConnected ? "Play a live station below. Connect the API for regional stations." : "";
         if (message != "") header.Children.Add(PageNote(message));
         header.Margin = new(0, 0, 0, 20);
         if (lineup.Count == 0)

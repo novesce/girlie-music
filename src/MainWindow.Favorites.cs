@@ -29,7 +29,7 @@ internal sealed partial class MainWindow
     // favorited even when it isn't on the loaded page of Favorite Songs.
     private async void LookupFavorite(string id)
     {
-        if (!authorized || closing || favoriteFlags.ContainsKey(id) || !requestedFlags.Add(id)) return;
+        if (!ApiPersonal || closing || favoriteFlags.ContainsKey(id) || !requestedFlags.Add(id)) return;
         pendingFlags.Add(id);
         if (lookingUpFavorites) return;
         lookingUpFavorites = true;
@@ -42,7 +42,7 @@ internal sealed partial class MainWindow
                 if (closing || session != favoriteSession) return;
                 var ids = pendingFlags.Take(50).ToArray();
                 pendingFlags.ExceptWith(ids);
-                var result = await apple.FavoriteFlags(ids);
+                var result = await FavoriteFlags(ids);
                 if (closing || session != favoriteSession) return;
                 foreach (var (key, flag) in result)
                     if (!savingFavorites.Contains(key)) favoriteFlags.TryAdd(key, flag);
@@ -56,8 +56,8 @@ internal sealed partial class MainWindow
     {
         if (savingFavorites.Contains(id)) return "Updating Girlie favorites…";
         if (favoriteFlags.GetValueOrDefault(id)) return "Remove from Girlie favorites on Apple Music";
-        if (LocalHeart(id)) return authorized ? "Sync this favorite to Apple Music" : "Remove from this device";
-        return authorized ? "Add to Girlie favorites on Apple Music" : "Add to Girlie favorites";
+        if (LocalHeart(id)) return ApiPersonal ? "Sync this favorite to Apple Music" : "Remove from this device";
+        return ApiPersonal ? "Add to Girlie favorites on Apple Music" : "Add to Girlie favorites";
     }
 
     private Button Heart(JsonObject song)
@@ -83,13 +83,12 @@ internal sealed partial class MainWindow
         if (!FavoriteSongs.Eligible(song)) { Toast("Choose a catalog song first."); return; }
         var id = TextOf(song, "id");
         if (savingFavorites.Contains(id)) return;
-        if (!authorized)
+        if (!ApiPersonal)
         {
-            if (apple.Checking || apple.SigningIn) { Toast("Wait for Apple Music to finish connecting."); return; }
             if (LocalHeart(id)) { Send("unstarLocal", new { track = song }); return; }
             Dialog(Col(12, Line("*,Auto", Txt("Girlie favorites", 22), Btn("", CloseDialog, "close")),
-                PageNote("Sign in to sync favorites with Apple Music, or save this song on this device."),
-                Row(8, Btn("Sign in", () => { CloseDialog(); SignIn(); }, "user", true),
+                PageNote("Connect the API to sync favorites with Apple Music, or save this song on this device."),
+                Row(8, Btn("Set up API", OpenApiSetup, "user", true),
                     Btn("Save on device", () => { CloseDialog(); Send("star", new { track = song }); }, "heart"))), 460);
             return;
         }
@@ -108,10 +107,10 @@ internal sealed partial class MainWindow
     private async Task SaveFavorite(JsonObject song, bool desired)
     {
         string id = TextOf(song, "id");
-        if (!authorized || !FavoriteSongs.Eligible(song) || !savingFavorites.Add(id)) return;
+        if (!ApiPersonal || !FavoriteSongs.Eligible(song) || !savingFavorites.Add(id)) return;
         int session = favoriteSession;
         UpdateSongButtons();
-        var result = await apple.FavoriteFlags([id], desired);
+        var result = await FavoriteFlags([id], desired);
         if (closing || session != favoriteSession) return;
         savingFavorites.Remove(id);
         if (!result.TryGetValue(id, out var confirmed) || confirmed != desired)

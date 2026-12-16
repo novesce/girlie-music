@@ -20,13 +20,12 @@ internal static class SignInTests
             Check(!MusicSurface.IsMusic(url), "reject non-player origin");
 
         var assembly = typeof(ApplePlayer).Assembly;
-        foreach (var name in new[] { "Library", "MusicKit", "Transport", "Favorites" })
+        foreach (var name in new[] { "MusicKit", "Transport" })
         {
             using var stream = assembly.GetManifestResourceStream($"GirlieMusic.src.Apple.{name}.js");
             Check(stream is { Length: > 0 }, "embedded " + name);
         }
         PlayerFlow().GetAwaiter().GetResult();
-        LibraryFlow().GetAwaiter().GetResult();
         VideoFlow().GetAwaiter().GetResult();
     }
 
@@ -62,9 +61,9 @@ internal static class SignInTests
         public JsonObject? RadioSong;
         public bool VideoLoaded, VideoPlaying;
         public double VideoPosition, VideoLevel;
+        public double? AudioSpeed, VideoSpeed;
+        public bool RejectSpeed;
         public int Starts, SignIns;
-        public string LastLibrary = "";
-        public Task<JsonNode?>? NextLibrary;
         public readonly List<string> Pages = [];
         public event Action? DocumentChanged;
 
@@ -90,23 +89,18 @@ internal static class SignInTests
         {
             if (script.StartsWith("// SPDX"))
             {
-                if (script.Contains("girlieLibraryRequest"))
-                {
-                    Check(!isolated, "library uses the MusicKit context");
-                    LastLibrary = script;
-                    var reply = NextLibrary;
-                    NextLibrary = null;
-                    return reply ?? Value(new JsonObject { ["songs"] = new JsonArray(), ["more"] = false });
-                }
                 return Value(true);
             }
             if (isolated && script.StartsWith("globalThis.girlie?.read("))
             {
-                if (script.EndsWith(",true)")) { SignIns++; Dialog = true; }
+                var args = JsonNode.Parse("[" + script.Split('(')[1][..^1] + "]")!.AsArray();
+                AudioSpeed = (double?)args[2];
+                if ((bool?)args[1] == true) { SignIns++; Dialog = true; }
                 return Value(new JsonObject
                 {
                     ["status"] = Authorized ? "account" : Dialog ? "dialog" : "guest",
                     ["playing"] = Playing,
+                    ["speedUnsupported"] = RejectSpeed,
                     ["title"] = Playing ? "Demo" : "",
                     ["duration"] = Playing ? 211d : 0d,
                     ["position"] = Playing ? 102d : 0d,
@@ -117,11 +111,12 @@ internal static class SignInTests
             {
                 var args = JsonNode.Parse("[" + script.Split('(')[1][..^1] + "]")!.AsArray();
                 var phase = "idle";
-                if (args.Count == 6)
+                if (args.Count == 7)
                 {
                     Check((string?)args[1] == "" && (bool?)args[2] == false && (string?)args[3] == "",
                         "video requests exclude song, previews and station");
                     VideoLevel = (double)args[5]!;
+                    VideoSpeed = (double)args[6]!;
                     if ((string?)args[4] == "456")
                     {
                         if (!Authorized) phase = "guest";
@@ -194,6 +189,10 @@ internal static class SignInTests
     {
         var page = new Page();
         await using var player = new ApplePlayer(page) { Market = "th" };
+        player.Speed = 1.25;
+        player.Speed = double.NaN;
+        player.Speed = 3;
+        Check(player.Speed == 1.25 && !page.IsOpen, "speed does not start a player or accept unsafe values");
         var issues = new List<string>();
         player.Issue += issues.Add;
         await player.Browse("https://account.apple.com/");
@@ -204,9 +203,7 @@ internal static class SignInTests
         var login = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var songs = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         player.LoginRequired += () => login.TrySetResult();
-        player.LibraryResult += result => songs.TrySetResult(result);
         player.Changed += () =>
         {
             if (player.AccountStatus == "dialog") dialog.TrySetResult();
@@ -223,22 +220,22 @@ internal static class SignInTests
         page.Authorized = true;
         await started.Task.WaitAsync(timeout);
         Check(player.Authorized && player.ProtectedAudio && player.Duration == 211 && page.Starts == 1 &&
+              page.AudioSpeed == 1.25 && player.CanChangeSpeed && player.EffectiveSpeed == 1.25 &&
               page.Modes.SequenceEqual([false, true, false, false]) &&
               page.Pages.Last() == "https://music.apple.com/us/home" && player.Market == "th",
             "resume the original song on the subscription storefront and preserve chart region");
         Check((string?)player.Track["title"] == "Demo" && (string?)player.Track["id"] == "123" &&
               (string?)player.Track["url"] == "https://music.apple.com/song/123", "metadata after playing a song link");
+        var declined = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.Changed += () => { if (player.Playing && !player.CanChangeSpeed) declined.TrySetResult(); };
+        page.RejectSpeed = true;
+        player.Speed = 1.5;
+        await declined.Task.WaitAsync(timeout);
+        Check(player.EffectiveSpeed == 1, "report normal playback when the player declines a speed change");
+        page.RejectSpeed = false;
+        player.Speed = 1.25;
         await player.Pause();
         Check(!player.Playing && !page.Visible && !page.Playing, "pause and hide");
-        await player.Library(0);
-        var result = await songs.Task.WaitAsync(timeout);
-        Check(result["songs"] is JsonArray && issues.Count == 0, "authorized library request");
-
-        Check(page.LastLibrary.EndsWith("(0,false,\"songs\",\"\")"), "default library scope");
-        songs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        await player.Library(50, true, "albums");
-        await songs.Task.WaitAsync(timeout);
-        Check(page.LastLibrary.EndsWith("(50,true,\"albums\",\"\")"), "paged favorite albums");
         var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         player.Issue += _ => disconnected.TrySetResult();
@@ -260,7 +257,8 @@ internal static class SignInTests
         page.RadioSong = new() { ["id"] = "321", ["title"] = "Opening", ["artist"] = "First artist" };
         await player.PlayStation(new() { ["id"] = "ra.123", ["title"] = "Station" });
         await live.Task.WaitAsync(timeout);
-        Check(!page.Interactive && player.Duration == 0 && player.Track["id"] == null &&
+        Check(!page.Interactive && player.Duration == 0 && player.Track["id"] == null && page.AudioSpeed == null &&
+            player.EffectiveSpeed == 1 && !player.CanChangeSpeed &&
             (string?)player.Track["title"] == "Station", "radio remains live across a song update");
         var first = player.RadioSong!;
         Check(FavoriteSongs.Eligible(first) && !FavoriteSongs.Eligible(player.Track),
@@ -293,55 +291,6 @@ internal static class SignInTests
         Check(!player.IsStation && !page.Playing && page.StationStops == 2, "radio stop");
     }
 
-    private static async Task LibraryFlow()
-    {
-        var timeout = TimeSpan.FromSeconds(5);
-        var page = new Page { Authorized = true };
-        await using var player = new ApplePlayer(page) { Market = "us" };
-        var signedIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        player.Changed += () =>
-        {
-            if (player.Authorized) signedIn.TrySetResult();
-            if (player.Playing) playing.TrySetResult();
-        };
-        var replies = new List<JsonObject>();
-        player.LibraryResult += replies.Add;
-        await player.EnsurePlayer();
-        await signedIn.Task.WaitAsync(timeout);
-
-        var delayed = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        page.NextLibrary = delayed.Task;
-        var old = player.Library(0);
-        await player.PlayTrack(new() { ["id"] = "123" });
-        await playing.Task.WaitAsync(timeout);
-        Check(!old.IsCompleted && replies.Count == 0, "playback starts during a pending library request");
-        await player.Library(50, true, "albums").WaitAsync(timeout);
-        delayed.SetResult(new JsonObject { ["error"] = "stale" });
-        await old.WaitAsync(timeout);
-        Check(replies.Count == 1 && replies[0]["songs"] is JsonArray, "only the latest collection is published");
-
-        page.NextLibrary = Task.FromException<JsonNode?>(new TimeoutException("private transport detail"));
-        await player.Library(0);
-        Check(replies.Count == 2 && (string?)replies[1]["error"] is { Length: > 0 } error &&
-            !error.Contains("private"), "transport timeout returns a safe error");
-        await player.Library(0);
-        Check(replies.Count == 3 && replies[2]["songs"] is JsonArray, "retry after timeout");
-
-        var cancelled = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
-        player.LibraryResult += result => cancelled.TrySetResult(result);
-        delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        page.NextLibrary = delayed.Task;
-        var pending = player.Library(0);
-        page.Authorized = false;
-        await player.Pause();
-        var response = await cancelled.Task.WaitAsync(timeout);
-        Check(!player.Authorized && response["error"] != null, "sign-out invalidates a pending library request");
-        delayed.SetResult(new JsonObject { ["songs"] = new JsonArray() });
-        await pending.WaitAsync(timeout);
-        Check(replies.Count == 4, "late data from a signed-out session is discarded");
-    }
-
     private static async Task VideoFlow()
     {
         var page = new Page();
@@ -370,8 +319,11 @@ internal static class SignInTests
         await player.Pause();
         Check(!page.VideoPlaying && page.Playing, "pause affects video only");
         player.Volume = 0.25;
+        player.Speed = 0.75;
         await player.Seek(88);
-        await Until(() => player.Position == 88 && page.VideoLevel == 0.25);
+        await Until(() => player.Position == 88 && page.VideoLevel == 0.25 && page.VideoSpeed == 0.75);
+        Check(!page.VideoPlaying && page.AudioSpeed == null && player.EffectiveSpeed == 0.75,
+            "speed does not resume video or affect other audio");
         await player.Toggle();
         await Until(() => player.Playing);
         Check(page.VideoPlaying, "toggle resumes video");

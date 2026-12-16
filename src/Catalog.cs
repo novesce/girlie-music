@@ -7,7 +7,7 @@ using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
-// Public metadata only. Account access and playback stay in Apple's player.
+// Public metadata only. Prefer Apple Music REST when configured.
 internal sealed class Catalog
 {
     private const int MaxBytes = 3 * 1024 * 1024;
@@ -20,7 +20,8 @@ internal sealed class Catalog
     private readonly Dictionary<string, DateTimeOffset> retryAfter = new();
     private readonly List<(string Key, long Saved, string Payload)> recent = new(16);
 
-    public Catalog() : this(SharedClient, CacheDirectory()) { }
+    private readonly AppleApi? api;
+    public Catalog(AppleApi? api = null) : this(SharedClient, CacheDirectory()) => this.api = api;
 
     internal static string CacheDirectory()
     {
@@ -30,8 +31,9 @@ internal sealed class Catalog
         return Path.Combine(root, "girlie-music");
     }
 
-    internal Catalog(HttpClient client, string cacheDir, TimeProvider? clock = null)
+    internal Catalog(HttpClient client, string cacheDir, TimeProvider? clock = null, AppleApi? api = null)
     {
+        this.api = api;
         this.client = client;
         this.cacheDir = cacheDir;
         this.clock = clock ?? TimeProvider.System;
@@ -81,7 +83,7 @@ internal sealed class Catalog
             token.ThrowIfCancellationRequested();
             if (tracks != null && !refresh)
             {
-                if (fresh) return JsonSerializer.Serialize(new { tracks, cached = true });
+                if (fresh && api == null) return JsonSerializer.Serialize(new { tracks, cached = true });
                 // Let Discover paint while the existing network request runs.
                 // Retain the parsed tracks for comparison and offline fallback.
                 if (showSaved != null)
@@ -96,6 +98,36 @@ internal sealed class Catalog
         try
         {
             token.ThrowIfCancellationRequested();
+            if (api != null)
+            {
+                try
+                {
+                    var items = await api.CatalogAsync(market, query, videos, token);
+                    token.ThrowIfCancellationRequested();
+                    if (!search)
+                    {
+                        // Cache only public display fields. The RSS parser
+                        // revalidates artwork and song URLs during offline use.
+                        var feed = new { results = items.OfType<JsonObject>().Select(item => new
+                        {
+                            id = item["id"], name = item["title"], artistName = item["artist"], url = item["url"],
+                            collectionName = item["album"], artworkUrl100 = item["artwork"],
+                            contentAdvisoryRating = (bool?)item["explicit"] == true ? "Explicit" : "",
+                            trackTimeMillis = ((int?)item["duration"] ?? 0) * 1000L
+                        }) };
+                        await SaveCache(file, JsonSerializer.SerializeToUtf8Bytes(new { feed }), token);
+                    }
+                    var direct = JsonSerializer.Serialize(new { tracks = items, unchanged = shown && JsonNode.DeepEquals(items, cached) });
+                    if (search) RememberSearch(url.AbsoluteUri, direct);
+                    return direct;
+                }
+                catch (IOException)
+                {
+                    // An expired credential shouldn't disable public search.
+                    // Only the public query reaches the unauthenticated client.
+                    token.ThrowIfCancellationRequested();
+                }
+            }
             CheckLimit(url, search);
             using var response = await client.GetAsync(url, token);
             if (response.StatusCode == HttpStatusCode.TooManyRequests ||
@@ -122,7 +154,7 @@ internal sealed class Catalog
             if (search) RememberSearch(url.AbsoluteUri, payload);
             return payload;
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidDataException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidDataException or IOException)
         {
             token.ThrowIfCancellationRequested();
             if (cached != null)

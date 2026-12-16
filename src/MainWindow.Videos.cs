@@ -73,7 +73,13 @@ internal sealed partial class MainWindow
                 button.Margin = new(0, 0, 6, 10);
                 ToolTip.SetTip(button, title + " · " + artist);
                 AutomationProperties.SetName(button, "Watch " + title + " by " + artist);
-                grid.Children.Add(button);
+                var save = Btn("", () => SaveToAppleLibrary("music-videos", TextOf(item, "id"), title),
+                    "plus", hint: "Add " + title + " to Apple library");
+                save.HorizontalAlignment = HorizontalAlignment.Right;
+                save.VerticalAlignment = VerticalAlignment.Top;
+                save.Background = Ink("#df15151b");
+                save.Margin = new(0, 12, 18, 0);
+                grid.Children.Add(new Grid { Children = { button, save } });
             }
         }
         body.Children.Add(grid);

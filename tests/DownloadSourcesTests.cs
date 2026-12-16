@@ -65,9 +65,6 @@ internal static class DownloadSourcesTests
             }
             var index = Load(root.FullName);
             Check(index.Count == 5, "matchable files only");
-            Check(index.Resolve(new AndroidSong("Don't Go 1", "BEYONCE")) == flat &&
-                !index.HasMatch(new AndroidSong("Title", "Test")) &&
-                !index.HasMatch(new AndroidSong("123", "")), "Android matches only unique artist and title files");
             Check(index.Resolve(Song("99", "BEYONCE", "Don't Go 1")) == flat, "case, accents and punctuation");
             Check(index.Resolve(Song("99", "Band", "Track Name", "First Album")) == numbered, "album subfolder");
             Check(index.Resolve(Song("99", "テスト", "バンド")) == japanese &&

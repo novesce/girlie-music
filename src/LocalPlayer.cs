@@ -21,7 +21,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     private readonly MpvStream stream = new();
     private Action? replay;
     private bool paused, loaded, faulted;
-    private double duration, volume = 0.7;
+    private double duration, volume = 0.7, speed = 1;
     private string device = "auto";
 
     public void SetSpatialSink(string sink)
@@ -84,6 +84,7 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
             Option("demuxer-lavf-o", "protocol_whitelist=file");
             Option("audio-client-name", "Girlie Music");
             Option("volume", (volume * 100).ToString(CultureInfo.InvariantCulture));
+            if (speed != 1) Option("speed", speed.ToString(CultureInfo.InvariantCulture));
             if (silent)
             {
                 Option("ao", "null");
@@ -219,6 +220,22 @@ internal sealed class LocalPlayer(Action ended, Action<string> error, bool silen
     public bool Playing { get { lock (gate) return loaded && !paused; } }
     public double Duration { get { lock (gate) return duration; } }
     public double Position { get { lock (gate) return loaded ? Read("time-pos") : entry == -1 ? duration : 0; } }
+
+    public double Speed { get { lock (gate) return speed; } }
+
+    public bool SetSpeed(double value)
+    {
+        if (!(value is >= 0.5 and <= 2)) return false;
+        lock (gate)
+        {
+            if (disposed) return false;
+            if (speed == value) return true;
+            // Changing a preference must not initialize libmpv or start a file.
+            if (handle != 0 && mpv_set_property(handle, "speed", DoubleFormat, ref value) < 0) return false;
+            speed = value;
+            return true;
+        }
+    }
 
     public double Volume
     {

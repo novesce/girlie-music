@@ -40,5 +40,34 @@ internal static class PlayerOutputTests
         string graph = SpatialOutput.Graph("example", "/private/quote\".wav", 0.375);
         if (graph.Contains("quote\"") || !graph.Contains("channel = 0 gain = 0.375") ||
             !graph.Contains("channel = 1 gain = 0.375")) throw new Exception("Invalid stereo graph.");
+        const string outputs = """
+            [{"index":17,"name":"alsa_output.pci-0000_01_00.0.analog-stereo","description":"Laptop"},
+             {"index":21,"name":"raop_output.Room.local.7000","description":"居間","properties":{"device.api":"raop"}},
+             {"index":22,"name":"bluez_output.AA_BB.1","description":"Headphones"},
+             {"index":23,"name":"girlie-987654321"},{"index":24,"name":"output.monitor"},
+             {"index":25,"name":"@DEFAULT_SINK@"},{"index":26,"name":"--help"},{"index":27,"name":"42"},
+             {"index":28,"name":"duplicate"},{"index":29,"name":"duplicate"},{"index":"30","name":"invalid"},
+             {"index":31,"name":"fake\" } playback.props = { "},null]
+            """;
+        var devices = SpatialOutput.Outputs(outputs);
+        if (devices.Count != 3 || devices[0] is not { Index: 21, Label: "居間", Network: true } ||
+            devices.Skip(1).Any(d => d.Network))
+            throw new Exception("Output picker includes unsafe names, ambiguous devices or private nodes.");
+        if (SpatialOutput.RemovedSink("Event 'remove' on sink #21") != 21 ||
+            SpatialOutput.RemovedSink("Event 'remove' on sink-input #21") != null ||
+            SpatialOutput.RemovedSink("Event 'change' on sink #21") != null)
+            throw new Exception("Output disappearance must only match sink removal.");
+        if (SpatialOutput.Inputs("""[{"index":1,"properties":{"girlie.session":""}}]""", "").Any())
+            throw new Exception("Empty session must never control other streams.");
+        var routed = SpatialOutput.Graph("example", "/private/file.wav", .375, devices[0].Name);
+        if (graph.Contains("target.object") || !routed.Contains("playback.props = { node.name = \"example-out\" node.passive = true target.object = \"raop_output.Room.local.7000\"") ||
+            !routed.Contains("capture.props = { node.name = \"example\" media.class = Audio/Sink"))
+            throw new Exception("Studio must keep a private input and route only its output.");
+        foreach (var target in new[] { "girlie-loop", "x\" }", "fake\nnode", "@DEFAULT_SINK@", "--help" })
+        {
+            try { SpatialOutput.Graph("example", "/private/file.wav", .5, target); }
+            catch (InvalidDataException) { continue; }
+            throw new Exception("Unexpected graph target.");
+        }
     }
 }

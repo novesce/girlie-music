@@ -201,7 +201,7 @@ test('read and control only the selected MusicKit video, including a detached en
     kit.isAuthorized = true;
     const video = Object.assign(new EventTarget(), {
         paused: false, readyState: 4, videoWidth: 1280, videoHeight: 720,
-        currentTime: 4, duration: 273, mediaKeys: { private: true },
+        currentTime: 4, duration: 273, mediaKeys: { private: true }, playbackRate: 1, preservesPitch: false,
         pause() { this.paused = true; }, async play() { this.paused = false; }
     });
     kit.videoContainerElement = { querySelector: selector => selector === 'video' ? video : null };
@@ -215,17 +215,24 @@ test('read and control only the selected MusicKit video, including a detached en
     assert.equal(api.videoControl('pause'), false);
     kit.nowPlayingItem.type = 'musicVideo';
     kit.nowPlayingItem.id = '123';
-    assert.equal(api.read(1, '', false).video, undefined);
+    assert.equal(api.read(1, '', false, '', '', null, .75).video, undefined);
+    assert.equal(video.playbackRate, 1);
     assert.equal(api.videoControl('pause'), false);
     kit.nowPlayingItem.id = '456';
-    const result = api.read(1, '', false, '', '456', .25).video;
+    const result = api.read(1, '', false, '', '456', .25, .75).video;
     assert.deepEqual(JSON.parse(JSON.stringify(result)), {
         title: 'Film', artist: 'Artist', album: '', videoWidth: 1280, videoHeight: 720, duration: 273,
         playing: true, position: 4, protectedAudio: true, preview: false, ended: false, blocked: false,
         artwork: 'https://is1.mzstatic.com/320x180.jpg'
     });
     assert.equal(video.volume, .25);
+    assert.equal(video.playbackRate, .75);
+    assert.equal(video.preservesPitch, true);
     assert.equal(api.videoControl('pause'), true);
+    assert.equal(api.read(1, '', false, '', '', null, 1.5).video.playing, false);
+    assert.equal(video.playbackRate, 1.5);
+    assert.equal(api.read(1, '', false, '', '', null, Infinity).video.speedUnsupported, true);
+    assert.equal(video.playbackRate, 1.5);
     assert.equal(api.read(2, '', false).video.playing, false);
     assert.equal(api.videoControl('toggle'), true);
     assert.equal(api.videoControl('seek', 500), true);

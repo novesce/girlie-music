@@ -44,10 +44,36 @@
         level = Math.max(0, Math.min(1, value));
         if (audio()) audio().volume = level;
     }
+    let speed = null, speedTarget = null, rejected = false;
+    function applySpeed(a, rate) {
+        // A null rate releases the previous song before radio starts. Do
+        // not change the speed of live audio or media on the sign-in page.
+        if (rate === null) {
+            if (speedTarget && speed !== 1) {
+                try { speedTarget.playbackRate = 1; } catch {}
+            }
+            speed = speedTarget = null;
+            return true;
+        }
+        if (!Number.isFinite(rate) || rate < .5 || rate > 2) return false;
+        if (speedTarget !== a || speed !== rate) rejected = false;
+        speed = rate;
+        speedTarget = a;
+        if (!a) return true;
+        try {
+            if (a.playbackRate === rate) return true;
+            if (rejected || !('playbackRate' in a)) return false;
+            if ('preservesPitch' in a) a.preservesPitch = true;
+            a.playbackRate = rate;
+            rejected = a.playbackRate !== rate;
+        } catch { rejected = true; }
+        return !rejected;
+    }
     document.addEventListener('play', event => {
         if (event.target instanceof HTMLAudioElement) {
             recentAudio = event.target;
             recentAudio.volume = level;
+            if (speed !== null) applySpeed(recentAudio, speed);
         }
     }, true);
     document.addEventListener('ended', event => {
@@ -71,7 +97,7 @@
             }
             return true;
         },
-        read(volume, signIn) {
+        read(volume, signIn, rate = null) {
             const status = account(signIn);
             if (volume !== level) setVolume(volume);
             const a = audio();
@@ -85,6 +111,7 @@
                 preview: !!a && (!!visible('[data-testid="preview-badge"]') ||
                     (status === 'guest' && !a.mediaKeys))
             };
+            if (!applySpeed(a, rate)) info.speedUnsupported = true;
             if (meta) {
                 info.title = meta.title;
                 info.artist = meta.artist;

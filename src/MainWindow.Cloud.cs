@@ -16,13 +16,18 @@ internal sealed partial class MainWindow
         var actions = Row(5, Btn(favorites ? "Library" : "Girlie favorites",
             () => Navigate(favorites ? "Apple Music" : "Girlie favorites", new AppleView(appleView.Tab)),
             favorites ? "music" : "star"));
-        if (authorized) actions.Children.Add(Btn("Account", () => Run(apple.Show()), "user"));
+        if (CanBrowse) actions.Children.Add(Btn("API", OpenApiSetup, "user"));
         Control title = Col(2, Caption("Apple Music", Accent), DisplayText(favorites ? "girlie favorites" : "your library", 42));
-        if (!appleView.Root && authorized)
+        if (!appleView.Root && CanBrowse)
         {
             var label = appleView.Title;
             if (appleView.Catalog && appleView.Category == "catalog-albums" && Collection.Songs.FirstOrDefault() is { } first)
                 label = TextOf(first, "album") is { Length: > 0 } album ? album : label;
+            if (appleView.Category == "catalog-albums")
+            {
+                var albumId = appleView.Id;
+                actions.Children.Add(Btn("", () => SaveToAppleLibrary("albums", albumId, label), "plus", hint: "Add album to Apple library"));
+            }
             var back = Btn("", () => { if (past.Count > 0) Travel(true); else Navigate(page); }, "left", hint: "Back");
             var art = Cover(appleView.Artwork != "" ? appleView.Artwork : TextOf(Collection.Songs.FirstOrDefault(), "artwork"), 70);
             var text = DisplayText(label, 32);
@@ -52,22 +57,18 @@ internal sealed partial class MainWindow
     private Control CloudPage()
     {
         var heading = CloudHeading();
-        if (!authorized)
+        if (!CanBrowse)
         {
             if (FavoritePage && Items(db["favorites"]) is { Count: > 0 } local)
             {
-                var connect = Line("*,Auto", PageNote("Saved on this device. Sign in to see your Apple Music favorites and sync songs."),
-                    Btn("Sign in", SignIn, "user"));
+                var connect = Line("*,Auto", PageNote("Saved on this device. Connect the API to see your Apple Music favorites and sync songs."),
+                    Btn("Set up API", OpenApiSetup, "user"));
                 return Rows("Auto,Auto,*", heading, connect, TrackList(local));
             }
-            bool busy = apple.Checking || apple.SigningIn || login;
-            var intro = apple.SessionError != "" ? "Apple Music is unavailable" : apple.SigningIn ? "Sign in with Apple" :
-                busy ? "Connecting to Apple Music…" : "Connect Apple Music";
-            var detail = apple.SessionError != "" ? apple.SessionError : apple.SigningIn ?
-                "Finish signing in on Apple’s page to show your music here." : busy ?
-                "Checking your Apple Music session." : "Sign in to see your songs, albums, artists and playlists.";
-            return Rows("Auto,*", heading, Empty(intro, detail, apple.SessionError != "" ? "Try again" :
-                busy ? "Show sign-in window" : "Sign in", SignIn));
+            return Rows("Auto,*", heading, Empty("Connect Apple Music",
+                appleView.Catalog ? "Add a developer token to browse this collection." :
+                "Add a developer token and Music User Token to see your library. Player sign-in is separate.",
+                "Set up API", OpenApiSetup));
         }
         var source = Collection;
         var kind = appleView.Kind;

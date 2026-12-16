@@ -12,7 +12,7 @@ namespace GirlieMusic;
 internal sealed class DiscordPresence : IAsyncDisposable
 {
     private sealed record Activity(string Id, string Details, string Artist, string Album,
-        string Image, string Link, long Start, long End);
+        string Image, string Link, long Start, long End, double Rate);
     private readonly record struct Packet(int Opcode, byte[] Data);
     private readonly Action<string> notify;
     private readonly string? runtime;
@@ -62,15 +62,19 @@ internal sealed class DiscordPresence : IAsyncDisposable
         else
         {
             message = "";
-            var start = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (long)Math.Max(0, (double?)args["position"] ?? 0);
-            long length = (long)((double?)args["duration"] ?? 0);
+            // Discord interpolates in wall time. Preserve the current fraction
+            // and the actual remaining time when the playback rate changes.
+            double rate = DesktopMedia.RateFor(args);
+            var start = DateTimeOffset.UtcNow.ToUnixTimeSeconds() -
+                (long)Math.Round(Math.Max(0, (double?)args["position"] ?? 0) / rate);
+            long length = (long)Math.Round(((double?)args["duration"] ?? 0) / rate);
             var title = Text(song["title"]);
             if (local) title = Path.GetFileName(title);
             var artist = Text(song["artist"]);
             next = new(id, title.Length < 2 ? "♫ " + title : title,
                 artist.Length < 2 ? "Girlie Music" : artist, local ? "" : Text(song["album"]),
                 !local && (bool?)args["art"] == true ? PublicUrl(song["artwork"], true) : "",
-                local ? "" : PublicUrl(song["url"], false), start, length > 0 ? start + length : 0);
+                local ? "" : PublicUrl(song["url"], false), start, length > 0 ? start + length : 0, rate);
         }
         // The UI reports progress every second. Only a new song, meaningful
         // seek, preference change or playback transition needs another frame.

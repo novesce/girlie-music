@@ -22,7 +22,10 @@ internal sealed partial class MainWindow
             Btn("Restore defaults", () => ConfirmPreference("Restore default preferences?",
                 "This resets appearance, playback, privacy and shortcuts. Your saved profiles and music will stay on this computer.",
                 "Reset all", ResetSettings), "reload"));
-        var general = Col(16, AppearanceSection(), PlaybackSection(), AndroidSection(), LosslessSection(), DiscordSection());
+        var general = Col(16, Card(Col(10, Caption("Connections", Accent),
+            Line("*,Auto", Txt(ApiPersonal ? "Apple library connected" : ApiConnected ? "Catalog connected" : "Apple Music API"), Btn("Set up API", OpenApiSetup, "user", true)),
+            Line("*,Auto", Txt("Subscription playback"), Btn(apple.Authorized ? "Player account" : "Player sign-in", SignIn, "play")),
+            Btn("Music tools", OpenTools, "settings"))), AppearanceSection(), PlaybackSection(), LosslessSection(), DiscordSection());
         var shortcuts = Col(16, SpatialSection(), ShortcutSection());
         var columns = new Grid { RowSpacing = 16, ColumnSpacing = 16, Children = { general, shortcuts } };
         void LayoutColumns(bool split)

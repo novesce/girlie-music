@@ -135,6 +135,30 @@ internal static class CatalogTests
         var folder = Directory.CreateTempSubdirectory("girlie-catalog-");
         try
         {
+            using (var apiClient = new HttpClient(new Stub { Status = HttpStatusCode.Unauthorized }))
+            {
+                var publicSearch = new Stub { Body = Search };
+                using var web = new HttpClient(publicSearch);
+                var fallback = new Catalog(web, folder.FullName, api: new AppleApi(apiClient, "expired", "private"));
+                var args = new JsonObject { ["market"] = "us", ["query"] = "song" };
+                string result = fallback.Fetch(args, default).GetAwaiter().GetResult();
+                Check(result.Contains("6816859318") && publicSearch.Requests.Single().Host == "itunes.apple.com",
+                    "public search works when saved authorization expires");
+            }
+            var apiChart = new Stub
+            {
+                Body = """{"results":{"songs":[{"data":[{"type":"songs","id":"987","attributes":{"name":"Chart topper","durationInMillis":211500}}]}]}}"""
+            };
+            using (var http = new HttpClient(apiChart))
+            {
+                var direct = new Catalog(http, Path.Combine(folder.FullName, "direct"), api: new AppleApi(http, "signed", "personal"));
+                var args = new JsonObject { ["market"] = "jp" };
+                var tracksJson = direct.Fetch(args, default).GetAwaiter().GetResult();
+                Check(tracksJson.Contains("Chart topper") && apiChart.Requests.Count == 1, "configured direct chart");
+                var warm = new Catalog(http, Path.Combine(folder.FullName, "direct")).Fetch(args, default).GetAwaiter().GetResult();
+                Check(warm.Contains("Chart topper") && warm.Contains("211") && apiChart.Requests.Count == 1,
+                    "public chart cache reused without credentials");
+            }
             var stub = new Stub();
             using var client = new HttpClient(stub);
             var catalog = new Catalog(client, folder.FullName);

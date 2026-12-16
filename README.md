@@ -15,14 +15,14 @@ while you use the desktop app.
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
 | Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
-| Play Apple Music downloads | Choose [Downloads → Apple Music](#apple-music-for-android) to browse songs on your Android device and play them in the background. |
-| Move your own files between Linux and Android | Open [Downloads → Shared folder](#share-your-own-music) and click **Sync now**. |
+| Browse a private library or edit playlists | [Set up the Apple Music API](#connect-the-apple-music-api) with your own credentials. |
+| Equalize playback, follow lyrics or host a listening room | Open [Music tools](#music-tools) with **Ctrl+T**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
-Normal Apple Music playback uses a dedicated Firefox player with the Gecko engine. Full
-songs require a subscription. Girlie uses libmpv for your own files,
-which work without an Apple Account. Girlie saves unprotected files you
-supply. Apple Music manages its own subscription downloads on Android.
+Browsing and library requests run directly in C#. Girlie starts a dedicated
+Firefox player on demand for Apple playback or player sign-in. Full tracks
+require a subscription. Local playback uses libmpv and works offline.
+Subscription tracks cannot be downloaded or exported by Girlie.
 
 ## Binary packages
 
@@ -72,7 +72,8 @@ Spatial effects are optional. They use PipeWire's built-in stereo
 convolver, `pw-cli` and `pactl`. On an existing PipeWire desktop, check
 that `pipewire`, `pipewire-pulse` and `libpulse` are installed. For
 Apple Music, use an up-to-date Firefox build with WebDriver BiDi and
-protected media support. This release was tested with Firefox 162.
+protected media support. For optional credential storage install `libsecret`
+on Arch or `libsecret-tools` on Debian and enable a Secret Service keyring.
 
 Build, test and install Girlie Music under your home directory.
 
@@ -97,6 +98,36 @@ including Thai. Install system fonts for scripts outside its coverage.
 On Arch, `noto-fonts-cjk` provides Japanese, Chinese and Korean glyphs.
 No global font settings are changed.
 
+## Connect the Apple Music API
+
+Open **Preferences → Set up API**, press **Ctrl+Shift+K**, or start
+`girlie-music --api-setup`. This connects the native library browser.
+The protected player has a separate [sign-in](#play-apple-music).
+
+1. Paste a [developer token](https://developer.apple.com/documentation/applemusicapi/generating-developer-tokens)
+   or select **Use a .p8 key**. For local signing, enter your Team ID and
+   Key ID and select your MusicKit-enabled Media Services key. Girlie signs
+   a 30-day developer token locally. The original private key stays in place.
+2. For library access, favorites and playlist changes, supply a
+   [Music User Token](https://developer.apple.com/documentation/applemusicapi/user-authentication-for-musickit)
+   authorized for your MusicKit app. Girlie cannot issue this token from
+   the playback login. Keep account passwords and verification codes in
+   Apple's own sign-in form.
+3. Choose **Use once** for the current session or **Check and save** to
+   use your desktop keyring. Girlie tries to load saved credentials from
+   an unlocked keyring on startup. Use **Load saved** to unlock manually.
+   **Forget** removes the saved connection. Renew expired tokens here.
+4. A developer token alone enables catalog collections and regional radio.
+   Public search, charts, the starter radio lineup and local files remain
+   available without tokens. An API connection does not authorize playback.
+
+**Add to Apple library** in a song menu or **+** on a catalog album or
+video requests a library addition. Apple may take time to confirm it.
+Use **Music tools → Apple playlists** to create a private playlist or
+append songs to an editable playlist. Select a song, the queue or a local
+playlist as the source. Review the track count before saving. Girlie
+does not upload local files.
+
 ## Play Apple Music
 
 1. Click **Sign in** or start with `~/.local/bin/girlie-music --sign-in`.
@@ -106,7 +137,7 @@ No global font settings are changed.
    unchanged. After sign-in, Girlie closes the Apple window and reopens
    your session in the background. If a session expires, Girlie prompts
    you inside the app. Click **Sign in** to open Apple’s form.
-2. Open **Library** with **Ctrl+1**. Browse songs, albums, artists and
+2. With the [personal API connection](#connect-the-apple-music-api), open **Library** with **Ctrl+1**. Browse songs, albums, artists and
    playlists. Choose an artist to see their albums in your library.
    Open an album or playlist to play its tracks.
 3. Open **Girlie favorites** with **Ctrl+3** or **Ctrl+8**. You can also launch
@@ -127,9 +158,9 @@ No global font settings are changed.
 ### Live radio
 
 Sign in, open **Radio** with **Ctrl+6** and choose a station such as
-**Apple Music 1**. Girlie shows a starter list while Apple loads the
-stations available in your subscription region. Changing the chart
-country leaves that lineup alone. Choose **Refresh** to reload it.
+**Apple Music 1**. Girlie includes a starter list. A connected API can
+load stations for the selected catalog region. Choose **Refresh** to
+reload it. Playback availability depends on your subscription region.
 
 The station tile changes from **Tuning in…** to **On air** when playback
 starts. When the station identifies a song, the tile shows its title
@@ -148,7 +179,7 @@ live broadcast, or choose another station to change channels.
 ### Girlie favorites
 
 Click the **heart** beside a catalog song, use its **…** menu or press
-**Ctrl+L** for the current song. When signed in, this updates your Apple
+**Ctrl+L** for the current song. With a personal API connection, this updates your Apple
 Music favorites. A filled heart marks a saved song. Click again to remove
 the favorite. Girlie checks the song’s status with Apple after each write.
 If the result is uncertain, use **Refresh** before trying again.
@@ -157,12 +188,12 @@ If the result is uncertain, use **Refresh** before trying again.
 saved on this device. Shared catalog IDs appear once. Choose **Sync** next
 to a local song to add it to Apple Music. Girlie removes the local marker
 only after Apple confirms the save. Opening this view never uploads old
-favorites. When signed out, you can still view local favorites and choose
+favorites. Without that connection, you can still view local favorites and choose
 **Save on device** from a heart.
 
 If Apple’s playlist is unavailable, Girlie checks favorite flags on songs
 in your Apple library and shows a warning. Albums, artists and playlists
-remain browse-only. The sync action covers catalog songs.
+have read-only favorite status. The sync action covers catalog songs.
 
 ### Browse and search
 
@@ -174,7 +205,7 @@ save or play can still appear in local lists and history.
 
 Use **Ctrl+K** to search or paste an Apple Music link. Song links, including
 album links with a song ID in `?i=`, play directly and keep your queue.
-Album, artist and playlist links open in Girlie. For a song with a known
+Album, artist and playlist links use the connected catalog API. For a song with a known
 album, **Song options → View album** opens its track list.
 
 When you switch songs, Girlie checks the current MusicKit queue. If Apple
@@ -183,10 +214,8 @@ the song ID. If the queue does not match, it loads the requested song
 through the regular player. Radio, video and previews keep their own
 playback paths. Streaming delays still depend on Apple and the connection.
 
-Normal playback and media keys stay in Girlie. **Library → Account**,
-**Open in Apple Music** and links that require Apple’s own interface open
-a visible Apple window. Switching to that window stops the current stream.
-Choose a song or station in Girlie to return to windowless playback.
+Playback and media keys stay in Girlie. Sign-in and video playback use a
+visible Apple window. Browsing the catalog or library does not start Firefox.
 
 ### Account and playback help
 
@@ -198,9 +227,9 @@ in that region.
 
 **Previews are off by default.** Girlie pauses detected catalog previews.
 To opt in, open **Preferences → Playback → Allow Apple Music previews**.
-If you see a preview or a sign-in error, check that **Apple Library**
-shows your own songs, confirm your subscription and try another song.
-If the player closed, reopen **Apple Library**. The first launch can
+If you see a preview or a sign-in error, check **Player sign-in** in
+Preferences, confirm your subscription and try another song.
+If the player closed, press Play again. The first launch can
 take a little longer while Firefox downloads its Widevine component.
 Girlie enables [protected media](https://support.mozilla.org/en-US/kb/enable-drm)
 in its dedicated profile. It leaves your normal Firefox profile alone.
@@ -226,175 +255,68 @@ controls only its own top-level Apple Music tab and closes that Firefox
 process when you quit. It never attaches to a sign-in frame. Firefox,
 Apple credentials, protected audio and decryption modules are not bundled.
 
-## Apple Music for Android
+## Music tools
 
-Girlie’s experimental C# wrapper runs the **Apple Music Android app**
-in a dedicated emulator on this computer. You can browse downloaded songs
-and start playback in Girlie while Android runs in the background. The
-Android app handles sign-in, audio quality and subscription downloads.
-Apple may decline sign-in or playback on an emulator. Ordinary catalog
-streaming still uses Firefox. Neither player requires Kapple.
+Open **Music tools** in the sidebar, press **Ctrl+T**, or run
+`girlie-music --tools`. Use **Ctrl+Shift+P** to search for an individual tool.
 
-**Choose the Google Play image.** In testing, Apple Music 7.1.0 beta
-returned to the app without signing in on the basic Android 15 image.
-The same package opened the subscriber’s library on the Google Play
-image below. If sign-in still fails, Girlie’s normal **Sign in** button
-remains available for streaming. The separate loader test cannot fix sign-in.
+### Audio studio and output
 
-### Set up the test device
+- **Audio studio** offers ten EQ bands from 31 Hz to 16 kHz, with up to
+  9 dB of cut or boost. Start with Flat, Warm, Clarity, Deep bass or
+  Vocal. **Apply EQ** saves a stereo impulse and replaces the current
+  effect. **Bypass** turns processing off. Re-select imported impulses in
+  **Preferences → Spatial effects**.
+- **Live spectrum** visualizes audio entering the active Girlie effect.
+  It requires PipeWire, `pw-cat` and `pw-link`. Close the studio to stop
+  monitoring.
+- **Audio output** lists devices exposed through PipeWire Pulse. Pick a
+  local device or an available network sink, such as a configured RAOP
+  speaker. The choice applies to Girlie for this session. Disconnecting
+  the speaker returns playback to the desktop default. Discovery, pairing
+  and network speaker setup happen in Linux. Native Chromecast discovery
+  is unavailable.
+- **Playback speed** adjusts supported songs and videos from 0.5× to 2×.
+  Live radio stays at normal speed. The streaming player may reject a rate.
 
-Use an x86-64 Linux PC with access to `/dev/kvm`, X11 or XWayland, and
-an Apple Music APKM that includes x86-64 and xhdpi splits. Get the
-[Android SDK command-line tools](https://developer.android.com/tools/sdkmanager)
-from Google and review the [SDK terms](https://developer.android.com/studio/terms)
-for development and testing. With `sdkmanager` on your PATH, run the
-following commands and review any license prompts.
+### Lyrics, playlists and statistics
 
-```bash
-sudo pacman -S --needed android-tools jre-openjdk
-sdk="${XDG_DATA_HOME:-$HOME/.local/share}/girlie-music/android-player/sdk"
-mkdir -p "$sdk"
-sdkmanager --sdk_root="$sdk" "platform-tools" "emulator" "build-tools;35.0.1" \
-  "system-images;android-35;google_apis_playstore;x86_64"
-```
+In **Lyrics & listening**, pick **Synced lyrics** while a song is selected.
+Import a UTF-8 timed LRC file up to 256 KiB. Select a line to seek.
+**Clear** removes the saved copy in Girlie.
 
-To reuse another SDK, set `GIRLIE_ANDROID_SDK` to its absolute path
-before starting Girlie. Restart after installing the SDK. Choose
-**Downloads → Apple Music**. If the app is missing, click **Choose APKM**
-and select your archive. Allow the Android window to open for sign-in.
-Girlie reuses the installed app on later launches. Use **Preferences →
-Android player → Install APKM** to update it manually.
+For an Apple catalog song you can also choose **Find lyrics**. Review the
+title, artist, album and duration, then confirm the lookup to share those
+fields with [LRCLIB](https://lrclib.net/docs.txt). Girlie checks the match
+before saving synced lyrics. Finding lyrics is optional.
 
-Girlie verifies the package, version and signing certificates on all
-three APKs before installing them together. The first boot can take a
-few minutes. The emulator uses a 16 GiB virtual data disk that grows
-as you add music. It has no camera or microphone input.
+**Smart playlists** store rules on this computer. Results use loaded
+favorites and recent history. **Listening stats** summarizes local play
+history, including the top artist and most played tracks. Disable history
+in Preferences to stop recording new plays.
 
-Girlie checks the emulator name and profile path and ignores connected
-phones. The Google Play image takes priority over the basic Android 15
-image if both are present. They have separate profiles, so changing
-images does not carry over account data or downloads.
+### Listening room
 
-### Open a song and choose its quality
+1. Open **Music tools → Listening room**. The default works only on this
+   PC. To let someone join over the same trusted network, select a private
+   IPv4 address and choose **Start room**.
+2. Copy the invitation and open it on the other device. Anyone with the
+   invitation can see the current Apple track and suggest Apple song links
+   or catalog IDs. Local titles are hidden. Invitations and requests use
+   unencrypted HTTP. Keep the link private.
+3. Approve requests with **Queue** or decline them. Optionally enable
+   guest controls for play, pause and skipping. The browser remote controls the host player.
+4. **Stop room** revokes the link. Closing the panel leaves the room
+   running. Rooms end after two hours or when Girlie quits.
 
-1. Open **Downloads → Apple Music → Open app**. In Apple Music, open **⋮ → Settings →
-   Sign In**. Use Apple’s form for your account and verification code.
-   Confirm that **Library** shows your music. If Settings still shows
-   **Sign In**, the session did not complete.
-2. In Girlie, choose **… → Open in Apple Music for Android** on a
-   catalog song. The controls on **Downloads → Apple Music** send previous,
-   play/pause and next when Apple Music owns Android’s media controls.
-   Girlie ignores empty Google Search sessions and avoids sending keys
-   if another player could receive them.
-   If songs sound quieter than other desktop apps, click the **speaker**
-   beside those controls. Use **Quieter** or **Louder** while music
-   plays with Apple Music in the foreground in Android. The buttons
-   adjust the virtual device by one step and leave Linux volume alone.
-   On the tested image, 5/15 reduced the signal by 33 dB and 15/15
-   applied no additional attenuation. Start low and adjust gradually.
-3. In Android, choose **Settings → Audio Quality → Lossless Audio** and
-   select the [streaming and download quality](https://support.apple.com/en-us/118295).
-   The app’s setting cannot guarantee bit-perfect output through the
-   emulator, Linux audio system or headphones.
-4. In Apple Music, [add a song to your library and choose Download](https://support.apple.com/en-us/118288).
-   Check **Library → Downloaded → Songs** in Android.
-5. Choose **Preferences → Android player → Run hidden** and confirm the
-   restart. Open **Downloads → Apple Music** in Girlie and click a song
-   to play it. Click that row again to pause or resume.
-
-### Switch between Android and desktop playback
-
-The main player and mini player show **Apple Music · Android**, the song
-title, artist and elapsed time when the Android session is active. Use
-Play, Pause, Next and Previous there or with your desktop media keys.
-Click the speaker to change Android’s media volume. The Android interface
-does not expose reliable duration or seeking through this connection.
-Use **Open app** for those controls, shuffle and repeat.
-
-Choosing a desktop song, a video, a station or a local file first asks
-Android to pause. If Girlie cannot confirm that an active Android player
-paused, it holds the new song and shows a message. Selecting an Android
-download stops the desktop output. Starting music inside the Android
-window also switches the main controls over on the next session check.
-The player checks only Girlie’s emulator. Browsing the download list
-does not start music.
-
-### Manage the background player
-
-**Refresh** reads the list after you add or remove downloads. Girlie
-starts Android hidden when needed and reuses a running window if one
-is open. **Open app** brings up the Android interface for sign-in or
-managing downloads. Changing window mode restarts only the emulator,
-interrupting Android audio but keeping its data. You can shut it down
-with **Preferences → Android player → Stop Android**.
-
-Hidden launches request 2 GiB of guest RAM. The emulator also needs some
-memory on Linux. While Girlie is running, it closes the hidden emulator
-after five idle minutes, including time paused. This clears the paused
-session and keeps your sign-in and downloads. Select a download again to
-restart Android. Playback, buffering, folder syncs and download scans reset
-the timer. Visible Android windows keep the device's usual RAM setting
-and stay open until you close them.
-
-Girlie uses ADB to navigate the app’s **Library → Downloaded → Songs**
-screen. Leave the Android controls alone during refresh. The scan keeps
-song titles and artists in memory and looks for the downloaded marker.
-It was tested with the English interface of Apple Music 7.1.0 beta.
-Different layouts or languages may require opening the app manually.
-The scan stops after 60 scrolls or when no new songs appear. Versions
-with identical titles and artists share a row. Use **Open app** to pick
-a specific version.
-
-Apple Music keeps subscription downloads on its Android disk. Girlie
-cannot convert those downloads to FLAC. If you also have a unique
-unprotected `Artist - Title.wav` or other supported audio file in your
-[configured music folder](#set-up-the-download-button-beside-a-song),
-**Local copy → FLAC** saves that file to **Linux files**. This matches
-artist and title only, so check the recording if you have multiple mixes.
-
-To run these actions from a terminal, replace the sample path and song
-ID. Use `--stop-android` before switching back to a visible window.
-`--android-background` restarts a visible emulator in the background.
-`--android-downloads` prints the count and leaves playback alone.
-
-```bash
-girlie-music --install-apkm /path/to/apple-music.apkm
-girlie-music --android
-girlie-music --android 123456789
-girlie-music --android-background
-girlie-music --android-downloads
-girlie-music --show-android-downloads
-girlie-music --stop-android
-```
-
-### Share your own music
-
-Go to **Downloads → Shared folder → Open folder**. Put regular audio
-files in **Girlie Shared** inside your Linux Music directory, or in
-`Music/GirlieShared` under Android’s internal storage. Click **Sync now**
-or run `girlie-music --sync-music` to copy new files in both directions.
-Then click a song to play the Linux copy or **Save as FLAC** to create
-a separate file in **Linux files**.
-
-Sync is manual. It skips conflicting names and never propagates deletions.
-Rename one of two conflicting files to keep both versions. Girlie handles
-top-level FLAC, WAV, AIFF, M4A, ALAC, MP3, AAC, Opus, OGG and OGA files
-up to 1 GiB each. It skips hidden files, symbolic links and subfolders.
-The shared folder has no access to Apple Music’s private downloads.
-
-### If Android playback crackles
-
-After updating Girlie, choose **Preferences → Android player → Stop Android**
-and then **Run hidden** or **Open app**. The audio settings take effect when the virtual
-device starts. Your Android data stays in place.
-
-Girlie runs the emulator at 48 kHz with a 20 ms audio timer and extra
-buffering. This can add a little playback delay. The changes apply only
-to the emulator process. Linux audio settings and Firefox are unchanged.
-For graphics, Girlie uses the host GPU to reduce CPU usage. If the Android
-window renders incorrectly, close it and try
-`GIRLIE_ANDROID_GPU=software girlie-music --android` or set
-`GIRLIE_ANDROID_GPU=auto` to let the emulator choose.
+To listen from a second PC, open **Listening room** there and paste
+the invitation under **Join another player**. Pause the guest player and
+set both speeds to 1×. Confirm **Join and play**. Each PC plays through
+its own Apple Music subscription. Girlie checks the current song and
+corrects timing differences above two seconds. This is approximate sync
+for catalog songs only. Local files, radio and videos stay on the host.
+A guest can pause, seek, select another track or choose **Leave room** to
+stop following.
 
 ## Spatial effects
 
@@ -436,8 +358,7 @@ Girlie checks the audio codec with ffprobe and displays the source format,
 bit depth and sample rate when known. **Ctrl+I** also shows buffer status.
 These describe the file. They cannot establish how it was mastered or what
 reaches a Bluetooth device. Apple controls stream quality in the Firefox
-player. Subscription quality settings and downloads are handled separately
-in [Apple Music for Android](#apple-music-for-android).
+player.
 
 The C# player buffers up to 1 GiB in a private temporary file. Some M4A
 files need the entire file before playback can begin. If the server omits
@@ -460,7 +381,7 @@ Downloads use a separate connection without browser cookies.
 
 ### Set up the download button beside a song
 
-Open **Downloads → Linux files → Sources** (or **Downloads → Sources** without Android). Choose a music folder, a JSON file of audio
+Open **Downloads → Sources**. Choose a music folder, a JSON file of audio
 links, or both. Click **Save and refresh**, then click the download arrow
 beside a catalog song. A matching copy starts saving immediately. The
 check mark opens the saved copy’s playback and folder controls.
@@ -469,9 +390,7 @@ offline**. The default is `{artist} - {title}`. Changes apply to future
 song saves. Missing fields fall back to artist and title or just title.
 
 An accented arrow indicates a match. A gray arrow means Girlie found
-no copy. If the Android tools are set up, clicking it opens the catalog
-song in Apple Music for Android so you can choose **Download** there.
-Otherwise Girlie explains how to set up sources.
+no copy. Click the arrow to set up sources.
 
 By default Girlie looks in your system Music directory when it is a
 dedicated folder. For a local collection, use any of these naming patterns.
@@ -529,6 +448,10 @@ names and mappings without downloading audio.
 | Search the catalog | Ctrl+K |
 | Find a command | Ctrl+Shift+P |
 | Open Preferences | Ctrl+, |
+| Music tools, audio studio, output | Ctrl+T, Ctrl+E, Ctrl+Shift+O |
+| Synced lyrics, smart playlists, stats | Ctrl+Shift+Y, Ctrl+Shift+S, Ctrl+Shift+H |
+| Listening room | Ctrl+Shift+R |
+| Set up Apple Music API, edit Apple playlists | Ctrl+Shift+K, Ctrl+Shift+N |
 | Play or pause | Space |
 | Previous or next song | Ctrl+Left / Ctrl+Right |
 | Seek ten seconds | Alt+Left / Alt+Right |
@@ -607,8 +530,7 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
 | Local playlists, device favorites, queue and history | `~/.local/share/girlie-music/library.json` |
 | Dedicated Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
-| Optional Android SDK, virtual devices and Android downloads | `~/.local/share/girlie-music/android-player/` |
-| Optional native loader test files | `~/.local/share/girlie-music/android-runtime/` |
+| Synced lyrics | `~/.local/share/girlie-music/lyrics/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
 | Public Discover artwork (up to 32 MiB) | `~/.cache/girlie-music/chart-artwork/` |
@@ -635,23 +557,6 @@ tests the Apple player adapters against simulated responses. These tests
 do not verify live account access or subscription playback. See
 [verification](VERIFICATION.md) for more detail.
 
-### Optional native loader test
-
-The C# port of the library-loading part of
-[Kapple’s compatibility layer](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/drm/drm_hybris.c)
-is a developer diagnostic. Neither player needs it. It has no sign-in,
-streaming, license or download implementation for Apple Music.
-
-On Linux x86-64 with `gcc`, `bubblewrap` and `util-linux`,
-`girlie-music --install-android-runtime` explicitly fetches 22 Android
-libraries and two host components from the third-party sources in the
-[checksum list](third_party/Kapple-Music/fairplay-libs.lock). SHA-256
-checks establish a match to that list. Apple provenance remains unverified.
-The test loads them in a separate sandbox without network access,
-account profiles or media. Run `girlie-music --check-android-runtime`
-to repeat the checks offline. No Apple libraries or APKs are included
-in the repository.
-
 ### Credits and licensing
 
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
@@ -666,7 +571,7 @@ and the filename rules from
 See the [upstream MIT license and copyright notices](third_party/Kapple-Music/LICENSE).
 
 The favorite controls follow [Kapple’s song action](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6209-L6255).
-Girlie uses the signed-in MusicKit player to [add songs to favorites](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
+Girlie uses the Apple Music API to [add songs to favorites](https://developer.apple.com/documentation/applemusicapi/add-resource-to-favorites)
 and checks the catalog’s `inFavorites` flag for the selected song.
 
 Girlie is unaffiliated with Apple, Google, Discord or Kapple Music.

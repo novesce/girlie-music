@@ -87,13 +87,40 @@ internal static class MediaTests
         await player.SetAsync("Shuffle", true);
         await player.SetAsync("LoopStatus", "Track");
         Check(commands.TakeLast(2).SequenceEqual([("setShuffle", 1d), ("setRepeat", 2d)]), "desktop shuffle and repeat");
+        await player.SetAsync("Rate", 1.98);
+        await player.SetAsync("Rate", 0d);
+        Check(commands.TakeLast(2).SequenceEqual([("setRate", 2d), ("pause", 0d)]), "nearest speed and pause");
+        state["rate"] = 2d;
+        state["playing"] = true;
+        var clock = Stopwatch.StartNew();
+        desktop.Update(state);
+        var afterUpdate = clock.Elapsed;
+        await Task.Delay(100);
+        var beforeRead = clock.Elapsed;
+        var fast = await player.GetAllAsync();
+        Check(fast.Rate == 2 && fast.MinimumRate == .5 && fast.MaximumRate == 2 &&
+            fast.Position >= 10_500_000 + (beforeRead - afterUpdate).Ticks / 5 - 2 &&
+            fast.Position <= 10_500_000 + clock.Elapsed.Ticks / 5 + 2, "scaled position in media microseconds");
+        state["rate"] = .5;
+        state["playing"] = false;
+        desktop.Update(state);
+        var slow = await player.GetAllAsync();
+        Check(slow.Rate == .5 && slow.Position == 10_500_000 && (double)await player.GetAsync("Rate") == .5,
+            "paused playback preserves rate");
+        state["canRate"] = false;
+        desktop.Update(state);
+        var fixedSpeed = await player.GetAllAsync();
+        Check(fixedSpeed.Rate == 1 && fixedSpeed.MinimumRate == 1 && fixedSpeed.MaximumRate == 1,
+            "declined rate uses normal speed");
+        state.Remove("canRate");
         state["shuffle"] = true;
         state["repeat"] = 2;
         state["track"] = new JsonObject { ["stationId"] = "ra.123", ["title"] = "Station" };
         state["duration"] = 0;
         desktop.Update(state);
         var live = await player.GetAllAsync();
-        Check(live.Shuffle && live.LoopStatus == "Track" && !live.CanGoNext && !live.CanSeek && live.CanPause,
+        Check(live.Shuffle && live.LoopStatus == "Track" && !live.CanGoNext && !live.CanSeek && live.CanPause &&
+            live.Rate == 1 && live.MinimumRate == 1 && live.MaximumRate == 1,
             "radio capabilities and saved playback modes");
         state["track"] = null;
         desktop.Update(state);
@@ -116,11 +143,14 @@ internal static class MediaTests
         int ended = 0;
         var errors = new ConcurrentQueue<string>();
         using var player = new LocalPlayer(() => Interlocked.Increment(ref ended), errors.Enqueue, silent: true);
+        Check(player.SetSpeed(1.25) && !player.SetSpeed(double.NaN) && !player.SetSpeed(0) &&
+            player.Speed == 1.25 && !player.Playing && !player.Loading, "speed before first playback");
         player.Volume = 0.42;
         player.Play(flac);
         await Wait(() => player.Playing && player.Position > 0.1, "FLAC playback");
         Check(player.Format == (48000, 1), "source sample rate and channels");
         player.Pause();
+        Check(player.SetSpeed(0.75) && player.Speed == 0.75 && !player.Playing && player.SetSpeed(1), "speed while paused");
         Check(!player.Playing && Math.Abs(player.Duration - 3) < 0.01 && player.Volume == 0.42, "pause and duration");
         player.Seek(1.2);
         await Wait(() => Math.Abs(player.Position - 1.2) < 0.06, "seek while paused");

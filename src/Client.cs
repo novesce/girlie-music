@@ -6,7 +6,7 @@ namespace GirlieMusic;
 
 internal sealed class Client
 {
-    private readonly Catalog catalog;
+    private Catalog catalog;
     internal delegate void Reply(string topic, string json, string error, CancellationToken token = default);
     private readonly Reply post;
     private readonly Lazy<DiscordPresence> discord;
@@ -32,6 +32,17 @@ internal sealed class Client
         discord = new(() => new DiscordPresence(status =>
             post("discordStatus", new JsonObject { ["status"] = status }.ToJsonString(), "")));
         worker = Task.Run(Process);
+    }
+
+    public void SetApi(AppleApi? api)
+    {
+        foreach (var key in new[] { "charts", "search" })
+            if (active.TryGetValue(key, out var last))
+            {
+                last.PendingCatalog = null;
+                last.Cancellation.Cancel();
+            }
+        catalog = new Catalog(api);
     }
 
     public void Dispatch(string topic, string json, LosslessTrack? reuse = null)
@@ -65,6 +76,7 @@ internal sealed class Client
         var token = cts.Token;
         var retained = topic == "download" ? reuse?.Retain() : null;
         var operation = new Operation(cts, topic is "search" or "charts" ? json : null);
+        var sourceCatalog = catalog;
         operation.Work = Task.Run(async () =>
         {
             using var stream = retained;
@@ -78,8 +90,8 @@ internal sealed class Client
                 }
                 string payload = topic switch
                 {
-                    "charts" => await catalog.Fetch(args, token, saved => post(topic, saved, "", token)),
-                    "search" => await catalog.Fetch(args, token),
+                    "charts" => await sourceCatalog.Fetch(args, token, saved => post(topic, saved, "", token)),
+                    "search" => await sourceCatalog.Fetch(args, token),
                     "downloads" => new Downloads((string)args["music"]!).List(),
                     "download" => await new Downloads((string)args["music"]!).Save(
                         (string)args["source"]!, (stage, fraction) => post("downloadProgress",

@@ -16,6 +16,8 @@ function page(origin = 'https://music.apple.com') {
             this.duration = seconds;
             this.mediaKeys = protectedAudio ? {} : null;
             this.currentTime = 0;
+            this.playbackRate = 1;
+            this.preservesPitch = false;
             this.paused = true;
             this.readyState = 4;
             this.isConnected = true;
@@ -49,6 +51,45 @@ const visible = { getClientRects: () => [1] };
 test('no transport on account or third-party origins', () => {
     assert.equal(page('https://idmsa.apple.com').api, undefined);
     assert.equal(page('https://music.apple.com.example.org').api, undefined);
+});
+
+test('speed follows song changes without starting playback, and is released for live radio', () => {
+    const { api, Audio, elements } = page();
+    const a = new Audio(300, true);
+    elements.set('audio', [a]);
+    api.read(.7, false, 1.25);
+    assert.equal(a.playbackRate, 1.25);
+    assert.equal(a.preservesPitch, true);
+    assert.equal(a.paused, true);
+    const b = new Audio(280, true);
+    elements.set('audio', [a, b]);
+    b.play();
+    assert.equal(b.playbackRate, 1.25);
+    api.read(.7, false, .75);
+    assert.equal(b.playbackRate, .75);
+    for (const rate of [-1, NaN, Infinity, 2.1, '1.2']) {
+        assert.equal(api.read(.7, false, rate).speedUnsupported, true);
+        assert.equal(b.playbackRate, .75);
+    }
+    api.read(.7, false, null);
+    assert.equal(b.playbackRate, 1);
+    const radio = new Audio(Infinity, true);
+    radio.play();
+    assert.equal(radio.playbackRate, 1);
+    assert.equal(radio.preservesPitch, false);
+});
+
+test('a blocked rate leaves playback intact without hammering the same media setter', () => {
+    const { api, Audio, elements } = page();
+    const a = new Audio(300, true);
+    elements.set('audio', [a]);
+    a.play();
+    let writes = 0;
+    Object.defineProperty(a, 'playbackRate', {get: () => 1, set: () => { writes++; throw Error(); }});
+    assert.equal(api.read(.7, false, 1.25).speedUnsupported, true);
+    assert.equal(api.read(.7, false, 1.25).playing, true);
+    assert.equal(writes, 1);
+    assert.equal(api.read(.7, false, 1).speedUnsupported, undefined);
 });
 
 test('request sign-in once after the button is ready and leave the dialog to Apple', () => {

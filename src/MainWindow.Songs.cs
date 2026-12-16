@@ -53,8 +53,7 @@ internal sealed partial class MainWindow
             bool matched = glyph == "download" && sources?.HasMatch(song) == true;
             var hint = glyph == "check" ? "Saved offline · Play or open folder" : glyph == "timer" ? "Saving FLAC · Show progress" :
                 matched ? "Download FLAC" : sourceCts != null ? "Checking your sources…" :
-                AndroidPlayer.Available && FavoriteSongs.Eligible(song) ?
-                    "Open in Apple Music for Android to download" : "No matching source · Configure in Downloads";
+                "No matching source · Configure in Downloads";
             b.Content = Icon(glyph, 18, glyph == "check" ? "#92e6bf" : glyph == "timer" || matched ? Accent : "#afa4bf");
             ToolTip.SetTip(b, hint); AutomationProperties.SetName(b, hint + " · " + TextOf(song, "title"));
         }
@@ -84,20 +83,19 @@ internal sealed partial class MainWindow
         if (FavoriteSongs.Eligible(song))
         {
             string id = TextOf(song, "id");
-            if (AndroidPlayer.Available) Add("Open in Apple Music for Android", "music", () => OpenAndroid(song));
-            if (authorized && LocalHeart(id) && !favoriteFlags.GetValueOrDefault(id))
+            Add("Add to Apple library", "plus", () => SaveToAppleLibrary("songs", id, name));
+            Add("Add to Apple playlist", "list", () => OpenApplePlaylists(song));
+            if (ApiPersonal && LocalHeart(id) && !favoriteFlags.GetValueOrDefault(id))
                 Add("Sync this favorite to Apple Music", "reload", () => Run(SaveFavorite(song, true)));
             else
                 Add(FavoriteLabel(id), "heart", () => ToggleFavorite(song));
-            if (authorized && LocalHeart(id))
+            if (ApiPersonal && LocalHeart(id))
                 Add("Remove only from this device", "close", () => Send("unstarLocal", new { track = song }));
         }
         Add("Play next", "next", () => Send("playNext", new { track = song }));
         Add("Add to queue", "queue", () => Send("enqueue", new { track = song }));
         Add("Add to playlist", "plus", () => PickPlaylist(song));
-        var saveLabel = AndroidPlayer.Available && FavoriteSongs.Eligible(song) && PlaybackSource(song) == null ?
-            "Download in Android app…" : "Download FLAC";
-        Add(DownloadGlyph(song) == "check" ? "Play saved copy" : saveLabel, DownloadGlyph(song), () => RequestTrackDownload(song));
+        Add(DownloadGlyph(song) == "check" ? "Play saved copy" : "Download FLAC", DownloadGlyph(song), () => RequestTrackDownload(song));
         if (AppleView.AlbumId(song) is { Length: > 0 } albumId)
             Add("View album", "music", () => Navigate("Apple Music", new AppleView("catalog-albums", albumId,
                 TextOf(song, "album", "Album"), TextOf(song, "artwork"), TextOf(song, "artist"))));
@@ -105,7 +103,6 @@ internal sealed partial class MainWindow
         if (MusicSurface.IsMusic(url))
         {
             Add("Copy Apple Music link", "link", () => Copy(url));
-            Add("Open in Apple Music", "music", () => OpenApple(url));
         }
         Add("More by this artist", "search", () => { search.Text = TextOf(song, "artist"); Search(search.Text); });
         Dialog(new ScrollViewer { Content = menu }, 410);
@@ -173,7 +170,7 @@ internal sealed partial class MainWindow
             var sync = Btn("Sync", () => Run(SaveFavorite(song, true)), "reload", hint: "Sync this song to Apple Music");
             Watch(sync, () =>
             {
-                sync.IsVisible = authorized && !favoriteFlags.GetValueOrDefault(id);
+                sync.IsVisible = ApiPersonal && !favoriteFlags.GetValueOrDefault(id);
                 sync.IsEnabled = !savingFavorites.Contains(id);
             });
             actions.Children.Add(sync);

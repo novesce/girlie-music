@@ -19,10 +19,52 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
     private readonly SemaphoreSlim gate = new(1);
     private bool disposed;
     private string sink = "";
+    internal string StudioMonitor => !disposed && filter is { HasExited: false } && sink.Length > 0 ? sink + ".monitor" : "";
     public string Selected { get; private set; } = "";
 
-    internal static string Graph(string name, string path, double gain)
+    internal sealed record Destination(uint Index, string Name, string Label, bool Network);
+    internal Destination? Output { get; private set; }
+    internal event Action? OutputChanged;
+    private string Target => sink != "" ? sink : Output?.Name ?? "";
+
+    // Keep device descriptions for display only. PulseAudio accepts special
+    // selectors and numeric indices where we need an exact, stable node name.
+    private static bool ValidDevice(string name) => name.Length is > 0 and <= 255 &&
+        name[0] != '-' && !name.All(char.IsAsciiDigit) &&
+        name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' or ':') &&
+        !name.StartsWith("girlie-", StringComparison.OrdinalIgnoreCase) && !name.EndsWith(".monitor", StringComparison.Ordinal);
+
+    internal static List<Destination> Outputs(string json)
     {
+        static string Field(JsonElement node, string name) =>
+            node.ValueKind == JsonValueKind.Object && node.TryGetProperty(name, out var value) &&
+            value.ValueKind == JsonValueKind.String ? value.GetString()! : "";
+        using var doc = JsonDocument.Parse(json);
+        var devices = new List<Destination>();
+        foreach (var node in doc.RootElement.EnumerateArray())
+        {
+            var name = Field(node, "name");
+            if (!ValidDevice(name) || !node.TryGetProperty("index", out var index) ||
+                index.ValueKind != JsonValueKind.Number || !index.TryGetUInt32(out uint id)) continue;
+            var label = Field(node, "description").Trim();
+            if (label.Length is 0 or > 180 || label.Any(char.IsControl)) label = name;
+            node.TryGetProperty("properties", out var props);
+            bool network = Field(props, "device.api") is "raop" or "rtp" or "snapcast" ||
+                Field(props, "device.bus") == "network" || name.StartsWith("raop_", StringComparison.OrdinalIgnoreCase) ||
+                name.StartsWith("tunnel.", StringComparison.OrdinalIgnoreCase);
+            devices.Add(new(id, name, label, network));
+        }
+        return devices.GroupBy(d => d.Name).Where(g => g.Count() == 1).Select(g => g.Single())
+            .OrderByDescending(d => d.Network).ThenBy(d => d.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    internal static async Task<List<Destination>> ListOutputs() =>
+        Outputs(await Pulse("-f", "json", "list", "sinks") ?? throw new IOException());
+
+    internal static string Graph(string name, string path, double gain, string output = "")
+    {
+        if (output != "" && !ValidDevice(output)) throw new InvalidDataException();
+        string target = output == "" ? "" : " target.object = " + JsonSerializer.Serialize(output);
         string file = JsonSerializer.Serialize(path);
         string level = JsonSerializer.Serialize(gain);
         return $$"""
@@ -34,7 +76,7 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
               inputs = [ "left:In" "right:In" ] outputs = [ "left:Out" "right:Out" ] }
               audio.channels = 2 audio.position = [ FL FR ]
               capture.props = { node.name = "{{name}}" media.class = Audio/Sink node.virtual = true priority.session = 0 }
-              playback.props = { node.name = "{{name}}-out" node.passive = true } }
+              playback.props = { node.name = "{{name}}-out" node.passive = true{{target}} } }
             """.ReplaceLineEndings(" ");
     }
 
@@ -79,9 +121,10 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
     {
         using var document = JsonDocument.Parse(json);
         foreach (var input in document.RootElement.EnumerateArray())
-            if (input.TryGetProperty("properties", out var props) &&
+            if (input.ValueKind == JsonValueKind.Object && input.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object &&
                 props.TryGetProperty("girlie.session", out var tag) && tag.ValueKind == JsonValueKind.String &&
-                tag.GetString() == session && input.TryGetProperty("index", out var id) && id.TryGetUInt32(out uint n))
+                session != "" && tag.GetString() == session && input.TryGetProperty("index", out var id) &&
+                id.ValueKind == JsonValueKind.Number && id.TryGetUInt32(out uint n))
                 yield return n;
     }
 
@@ -92,8 +135,16 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
                uint.TryParse(line.AsSpan(prefix.Length), out uint id) ? id : null;
     }
 
+    internal static uint? RemovedSink(string line)
+    {
+        const string prefix = "Event 'remove' on sink #";
+        return line.StartsWith(prefix, StringComparison.Ordinal) &&
+               uint.TryParse(line.AsSpan(prefix.Length), out uint id) ? id : null;
+    }
+
     private static async Task Route(string target, uint? created = null)
     {
+        if (target == "") target = "@DEFAULT_SINK@";
         var json = await Pulse("-f", "json", "list", "sink-inputs") ?? throw new IOException();
         foreach (uint id in Inputs(json, Session))
         {
@@ -108,52 +159,80 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
     public async Task Select(string filename)
     {
         await gate.WaitAsync();
+        try { if (!disposed && filename != Selected) await Apply(filename, Output); }
+        finally { gate.Release(); }
+    }
+
+    internal async Task SelectOutput(Destination? device)
+    {
+        await gate.WaitAsync();
+        try { if (!disposed && Output != device) await Apply(Selected, device); }
+        finally { gate.Release(); }
+    }
+
+    // Serialize device and effect changes. When an effect is active, replace
+    // only our filter and direct its playback node to the new destination.
+    // Both players continue to feed the private sink, including its monitor.
+    private async Task Apply(string filename, Destination? device)
+    {
         Process? next = null;
+        bool routing = false;
         try
         {
-            if (disposed || filename == Selected) return;
-            if (filename == "")
-            {
-                try { await Route("@DEFAULT_SINK@"); }
-                finally { Reset(); }
-                return;
-            }
-            string path = ImpulseLibrary.Resolve(filename);
-            var ir = await Task.Run(() => ImpulseResponse.Read(path));
-            if (disposed) return;
-            var name = "girlie-" + Guid.NewGuid().ToString("N");
-            next = Start(true, "pw-cli", "-m", "load-module", "libpipewire-module-filter-chain", Graph(name, path, ir.Gain));
-            _ = next.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            for (int i = 0; await Pulse("get-sink-volume", name) == null; i++)
-            {
-                if (disposed) return;
-                if (i >= 15 || next.HasExited) throw new IOException();
-                await Task.Delay(70);
-            }
-            if (disposed) return;
-            if (events == null)
+            if (events == null && (filename != "" || device != null))
             {
                 events = Start(true, "pactl", "subscribe");
                 _ = Watch(events);
             }
-            await Route(name);
+            // Subscribe first so removal during setup is handled after commit.
+            if (device != null && !(await ListOutputs()).Any(d => d.Name == device.Name && d.Index == device.Index))
+                throw new IOException("This output is no longer available.");
+            string name = "";
+            if (filename != "")
+            {
+                string path = ImpulseLibrary.Resolve(filename);
+                var ir = await Task.Run(() => ImpulseResponse.Read(path));
+                if (disposed) return;
+                name = "girlie-" + Guid.NewGuid().ToString("N");
+                next = Start(true, "pw-cli", "-m", "load-module", "libpipewire-module-filter-chain",
+                    Graph(name, path, ir.Gain, device?.Name ?? ""));
+                _ = next.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+                for (int i = 0; await Pulse("get-sink-volume", name) == null; i++)
+                {
+                    if (disposed) return;
+                    if (i >= 15 || next.HasExited) throw new IOException();
+                    await Task.Delay(70);
+                }
+            }
             if (disposed) return;
-            if (next.HasExited || events.HasExited) throw new IOException();
-            localDevice(name);
+            string target = name != "" ? name : device?.Name ?? "";
+            routing = true;
+            await Route(target);
+            if (disposed) return;
+            if (next is { HasExited: true } || events is { HasExited: true }) throw new IOException();
+            localDevice(target);
             var old = filter;
             filter = next;
             next = null;
             Selected = filename;
+            Output = device;
             sink = name;
             Stop(old);
-            _ = CheckFilter(filter);
+            if (filter != null) _ = CheckFilter(filter);
+            if (target == "") StopEvents();
         }
         catch
         {
-            if (!disposed && next != null) Reset();
+            // Keep the previous graph alive until both players have moved.
+            if (!disposed && routing)
+            {
+                try { await Route(Target); }
+                catch (Exception) { await Fallback(); }
+            }
+            if (Target == "") StopEvents();
             throw;
         }
-        finally { Stop(next); gate.Release(); }
+        finally { Stop(next); }
     }
 
     // Firefox creates fresh streams for songs, video and radio. Only inspect
@@ -164,9 +243,20 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         {
             while (await source.StandardOutput.ReadLineAsync() is { } line)
             {
-                if (NewInput(line) is not { } id) continue;
+                var input = NewInput(line);
+                var removed = RemovedSink(line);
+                if (input == null && removed == null) continue;
                 await gate.WaitAsync();
-                try { if (events == source && sink != "") await Route(sink, id); }
+                try
+                {
+                    if (events != source || disposed) return;
+                    if (removed != null && removed == Output?.Index)
+                    {
+                        await Apply(Selected, null);
+                        if (!disposed) OutputChanged?.Invoke();
+                    }
+                    else if (input != null && Target != "") await Route(Target, input);
+                }
                 finally { gate.Release(); }
             }
         }
@@ -187,20 +277,37 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         try
         {
             if (disposed || (source != events && source != filter)) return;
-            Reset();
-            failed();
+            await Fallback();
         }
         finally { gate.Release(); }
+    }
+
+    private async Task Fallback()
+    {
+        try { await Route(""); }
+        catch (Exception) { /* PipeWire may be restarting. Drop persistent routing. */ }
+        if (disposed) return;
+        bool effect = Selected != "";
+        Reset();
+        if (effect) failed();
+        else OutputChanged?.Invoke();
+    }
+
+    private void StopEvents()
+    {
+        var watch = events;
+        events = null;
+        Stop(watch);
     }
 
     private void Reset()
     {
         var old = filter;
-        var watch = events;
-        filter = events = null;
+        filter = null;
         sink = Selected = "";
+        Output = null;
         localDevice("");
-        Stop(watch);
+        StopEvents();
         Stop(old);
     }
 

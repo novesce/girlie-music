@@ -60,12 +60,6 @@ internal sealed partial class MainWindow
 
     private void Command(string id)
     {
-        if (isAndroid && id is "up" or "down" or "mute") { AndroidVolume(); return; }
-        if (isAndroid && id is "forward" or "rewind" or "shuffle" or "repeat" or "heart")
-        {
-            Toast("Use Open app in Downloads → Apple Music for this Android control.");
-            return;
-        }
         switch (id)
         {
             case "find":
@@ -76,6 +70,15 @@ internal sealed partial class MainWindow
             case "commands": Palette(); break;
             case "settings": Navigate("Preferences"); break;
             case "toggle": Toggle(); break;
+            case "tools": OpenTools(); break;
+            case "studio": OpenStudio(); break;
+            case "lyrics": OpenListening(); break;
+            case "outputs": OpenOutputs(); break;
+            case "smart": ListeningTab(1); break;
+            case "stats": ListeningTab(2); break;
+            case "room": OpenRoom(); break;
+            case "api": OpenApiSetup(); break;
+            case "savePlaylist": OpenApplePlaylists(); break;
             case "details": AudioDetails(); break;
             case "next": Advance(); break;
             case "previous": Advance(true); break;

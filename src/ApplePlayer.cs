@@ -21,8 +21,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
 {
     private static readonly string Kit = Script("MusicKit");
     private static readonly string Transport = Script("Transport");
-    private static readonly string LibraryScript = Script("Library");
-    private static readonly string FavoriteScript = Script("Favorites");
     private static string Script(string name)
     {
         var type = typeof(ApplePlayer);
@@ -39,10 +37,11 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private SynchronizationContext? ui;
     private Task? poller;
     private bool active, navigating, attached, checkedSession, requestedLogin, loginWindow;
-    private bool pending, resumeAfterLogin, changedStore, fetching;
-    private int document, serial, librarySerial;
+    private bool pending, resumeAfterLogin, changedStore;
+    private int document, serial;
     private long checkBy, loginBy, playBy, grace, lastRead;
-    private double volume = 0.7;
+    private double volume = 0.7, speed = 1;
+    private bool speedWarning;
     private static long Now => Environment.TickCount64;
 
     public string Market { get; set; } = "th";
@@ -66,6 +65,19 @@ internal sealed class ApplePlayer : IAsyncDisposable
     public bool IsVideo => Text(Track["kind"]) == "music-video";
     public int VideoWidth { get; private set; }
     public int VideoHeight { get; private set; }
+    internal bool CanChangeSpeed => Track.Count != 0 && !IsStation && !speedWarning;
+    internal double EffectiveSpeed => CanChangeSpeed ? speed : 1;
+    public double Speed
+    {
+        get => speed;
+        set
+        {
+            if (!(value is >= 0.5 and <= 2) || speed == value) return;
+            speed = value;
+            speedWarning = false;
+            if (!IsStation && Track.Count != 0) Wake();
+        }
+    }
     public double Volume
     {
         get => volume;
@@ -80,7 +92,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
 
     public event Action? Changed, Finished, LoginRequired;
     public event Action<string>? Issue;
-    public event Action<JsonObject>? LibraryResult;
 
     public ApplePlayer() : this(new MusicSurface()) { }
     internal ApplePlayer(IMusicSurface surface)
@@ -98,13 +109,13 @@ internal sealed class ApplePlayer : IAsyncDisposable
     // notify desktop media controls when the user has paused the player.
     private readonly record struct Snapshot(JsonObject Track, JsonObject? RadioSong, double Position, double Duration, bool Playing,
         bool Preview, bool Protected, bool Loading, bool Checking, bool Authorized, bool SigningIn,
-        string AccountStatus, string SessionError, int VideoWidth, int VideoHeight);
+        string AccountStatus, string SessionError, int VideoWidth, int VideoHeight, bool CanChangeSpeed, double EffectiveSpeed);
     private Snapshot previous;
     private void Publish()
     {
         if (!Playing || !IsStation || !Authorized) RadioSong = null;
         var next = new Snapshot(Track, RadioSong, Position, Duration, Playing, Preview, ProtectedAudio, Loading,
-            Checking, Authorized, SigningIn, AccountStatus, SessionError, VideoWidth, VideoHeight);
+            Checking, Authorized, SigningIn, AccountStatus, SessionError, VideoWidth, VideoHeight, CanChangeSpeed, EffectiveSpeed);
         if (next == previous || lifetime.IsCancellationRequested) return;
         previous = next;
         Changed?.Invoke();
@@ -133,7 +144,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
         lastRead = Now;
         checkBy = lastRead + 30000;
         grace = 0;
-        CancelLibrary();
         Wake();
     }
 
@@ -258,61 +268,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
         Wake();
     }
 
-    public async Task<Dictionary<string, bool>> FavoriteFlags(string[] ids, bool? desired = null)
-    {
-        var flags = new Dictionary<string, bool>(StringComparer.Ordinal);
-        if (!Authorized || !attached || ids.Length is 0 or > 50 || !ids.All(CatalogNumber) ||
-            (desired.HasValue && ids.Length != 1)) return flags;
-        var before = document;
-        try
-        {
-            var response = await surface.Evaluate(FavoriteScript + "(" + JsonSerializer.Serialize(ids) +
-                "," + JsonSerializer.Serialize(desired) + ")");
-            if (response is not JsonObject result || before != document || !Authorized || lifetime.IsCancellationRequested)
-                return flags;
-            foreach (var id in ids)
-                if (result[id] is JsonValue value && value.TryGetValue<bool>(out var state) &&
-                    (!desired.HasValue || state == desired)) flags[id] = state;
-        }
-        catch (Exception) { /* Never infer a negative favorite from a failed read. */ }
-        return flags;
-    }
-
-    public async Task Library(int offset, bool favorites = false, string category = "songs", string id = "")
-    {
-        if (!Authorized || !attached || offset < 0)
-        {
-            LibraryResult?.Invoke(new() { ["error"] = "Sign in to load your Apple Music songs." });
-            return;
-        }
-        int request = ++librarySerial;
-        fetching = true;
-        try
-        {
-            // BiDi awaits the request's own promise. Don't make the UI wait
-            // for a transport poll, or block transport on a slow collection.
-            var response = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) +
-                "," + Bool(favorites) + "," + JsonSerializer.Serialize(category) + "," + JsonSerializer.Serialize(id) + ")")
-                .WaitAsync(TimeSpan.FromSeconds(18), lifetime.Token);
-            if (request != librarySerial || lifetime.IsCancellationRequested) return;
-            if (response is JsonObject result && Authorized && attached)
-            {
-                fetching = false;
-                LibraryResult?.Invoke(result);
-                return;
-            }
-        }
-        catch (Exception) { }
-        if (request == librarySerial && !lifetime.IsCancellationRequested) CancelLibrary();
-    }
-    private void CancelLibrary()
-    {
-        librarySerial++;
-        if (!fetching) return;
-        fetching = false;
-        LibraryResult?.Invoke(new() { ["error"] = "Couldn’t load Apple Music songs. Try again." });
-    }
-
     private async Task Control(string command, double value = 0)
     {
         if (!attached || lifetime.IsCancellationRequested) return;
@@ -389,7 +344,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
         ProtectedAudio = Preview = false;
         AccountStatus = "unknown";
         SessionError = message;
-        CancelLibrary();
         Publish();
         Issue?.Invoke(message);
     }
@@ -404,7 +358,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 if (active && !navigating)
                 {
                     if (!surface.IsOpen) Fail(IsVideo ? "The video window closed. Press Play to reopen it."
-                        : "The Apple Music player closed. Open Apple Library to reconnect.");
+                        : "The Apple Music player closed. Press Play to reconnect.");
                     else if ((!checkedSession && Now >= checkBy) || Now - lastRead > 30000)
                         Fail("Apple Music took too long to respond. Check the connection and retry.");
                     else
@@ -450,7 +404,10 @@ internal sealed class ApplePlayer : IAsyncDisposable
         }
 
         bool click = requestedLogin && !Authorized && !Checking;
-        var info = await surface.Evaluate($"globalThis.girlie?.read({Number(volume)},{Bool(click)})", true);
+        double requestedSpeed = speed;
+        var rate = Number(requestedSpeed);
+        var audioRate = !IsStation && !IsVideo && Track.Count != 0 ? rate : "null";
+        var info = await surface.Evaluate($"globalThis.girlie?.read({Number(volume)},{Bool(click)},{audioRate})", true);
         if (Stale()) return;
         if (info is not JsonObject media) { attached = false; return; }
         AccountStatus = Text(media["status"]);
@@ -460,7 +417,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         bool queue = pending && !SigningIn && ready;
         var id = queue ? Track["id"]?.ToString() ?? "" : "";
         var args = IsVideo
-            ? $"\"\",false,\"\",{JsonSerializer.Serialize(id)},{Number(volume)}"
+            ? $"\"\",false,\"\",{JsonSerializer.Serialize(id)},{Number(volume)},{rate}"
             : $"{JsonSerializer.Serialize(id)},{Bool(previews)}" +
                 (queue && IsStation ? "," + JsonSerializer.Serialize(Text(Track["stationId"])) : "");
         var kit = await surface.Evaluate($"globalThis.girlieKit?.read({selection},{args})");
@@ -495,7 +452,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 Wake();
             }
         }
-        if (fetching && !Authorized) CancelLibrary();
         // If this read first established authorization, the pending song
         // couldn't have been queued yet. Submit it without a timer round trip.
         if (pending && !queue && Authorized) Wake();
@@ -549,6 +505,12 @@ internal sealed class ApplePlayer : IAsyncDisposable
             media["ended"] = false;
         }
         if (resumeAfterLogin) { Publish(); return; }
+        if (!IsStation && requestedSpeed == speed && (bool?)media["playing"] == true)
+        {
+            var rejected = (bool?)media["speedUnsupported"] == true;
+            if (rejected && !speedWarning) Issue?.Invoke("Apple Music couldn’t apply this playback speed.");
+            speedWarning = rejected;
+        }
         var song = IsStation && (int?)status["serial"] == selection ? status["radioSong"] as JsonObject : null;
         await ApplyMedia(media, Text(status["catalogId"]), song);
     }

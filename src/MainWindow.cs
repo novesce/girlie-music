@@ -28,7 +28,7 @@ internal sealed partial class MainWindow : Window
     private TextBox search = null!;
     private string page = "Discover", query = "", libraryFilter = "", chartError = "", searchError = "";
     private int playlistId, sortMode;
-    private bool closing, closed, mini, gettingCharts, searching, login, authorized;
+    private bool closing, closed, mini, gettingCharts, searching, login;
     private List<JsonObject> charts = [], results = [];
     private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private long sleepAt;
@@ -96,15 +96,14 @@ internal sealed partial class MainWindow : Window
         apple.LoginRequired += () =>
         {
             if (closing) return;
-            if (!apple.IsStation) Navigate("Apple Music");
             Toast("Sign in to Apple Music to continue listening.");
         };
-        apple.Finished += () => { if (!isLocal && !isAndroid) Advance(false, true); };
-        apple.LibraryResult += ReceiveCollection;
+        apple.Finished += () => { if (!isLocal) Advance(false, true); };
         pulse.Tick += (_, _) =>
         {
             if (closing) return;
             long now = Environment.TickCount64;
+            if (room is { Active: false }) { StopRoom(); Toast("Listening room closed"); }
             if (sleepAt > 0 && now >= sleepAt) { sleepAt = 0; Pause(); Toast("Sleep timer finished"); }
             if (lossless?.Failed == true)
             {
@@ -112,36 +111,33 @@ internal sealed partial class MainWindow : Window
                 Toast("The audio transfer stopped early. Check the connection and try again.");
                 UpdatePlayback();
             }
-            else if (isLocal || isAndroid && playing) UpdatePlayback();
-            PollAndroid(now);
+            else if (isLocal) UpdatePlayback();
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
         ConfigurePlayer();
-        bool showAndroid = args.Contains("--show-android-downloads") && AndroidPlayer.Available;
-        if (showAndroid) downloadTab = DownloadTab.Android;
-        bool offlineStart = showAndroid || args.Contains("--downloads"), signIn = args.Contains("--sign-in");
+        bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
         page = offlineStart ? "Downloads" : signIn ? "Apple Music" : favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
         if (offlineStart || signIn || args.Contains("--maximized")) WindowState = WindowState.Maximized;
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
-            // Start the independent catalog and Firefox work while Avalonia
-            // builds the first view. Opening Downloads stays entirely local.
+            // Browsing never launches the playback engine.
             if (!offlineStart)
             {
                 FetchCharts(repaint: false);
                 if (signIn) SignIn();
-                else if (favoritesStart || Flag(prefs, "restoreApple")) Run(apple.EnsurePlayer());
             }
             InitializeTray();
             Repaint();
+            Run(RestoreApi());
+            if (args.Contains("--api-setup")) Dispatcher.UIThread.Post(OpenApiSetup);
+            else if (args.Contains("--tools")) Dispatcher.UIThread.Post(OpenTools);
             Send("library"); RefreshDownloads();
             ReloadSources();
             pulse.Start();
             if (TextOf(prefs, "impulse") is { Length: > 0 } ir) SelectImpulse(ir);
-            if (showAndroid) ReadOffline();
         };
         Closing += Shutdown;
     }
@@ -152,7 +148,10 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
-        androidLifetime.Cancel();
+        apiLifetime.Cancel();
+        apiLifetime.Dispose();
+        StopRoom();
+        LeaveRoom();
         switching?.Cancel();
         DisposeTray();
         pulse.Stop(); fade.Stop(); sourceCts?.Cancel(); Hide();
@@ -173,8 +172,14 @@ internal sealed partial class MainWindow : Window
     }
     private void ConfigurePlayer()
     {
+        if (api != null && api.CatalogMarket != Market)
+        {
+            api.CatalogMarket = Market;
+            ClearCollections();
+        }
         apple.Market = Market; apple.AllowPreviews = Flag(prefs, "allowPreviews");
         apple.Volume = local.Volume = volume;
+        ConfigureSpeed();
     }
     private void SaveSettings()
     {
@@ -186,11 +191,12 @@ internal sealed partial class MainWindow : Window
     {
         var profiles = prefs["profiles"]?.DeepClone();
         var market = Market;
-        bool restore = Flag(prefs, "restoreApple");
+        var smart = prefs["smartPlaylists"]?.DeepClone();
         var folder = (string?)prefs["folder"]; var manifest = TextOf(prefs, "manifest");
         prefs.Clear();
         foreach (var kv in Settings.Defaults()) prefs[kv.Key] = kv.Value?.DeepClone();
-        prefs["profiles"] = profiles ?? new JsonArray(); prefs["market"] = market; prefs["restoreApple"] = restore;
+        prefs["profiles"] = profiles ?? new JsonArray(); prefs["market"] = market;
+        if (smart != null) prefs["smartPlaylists"] = smart;
         if (folder != null) prefs["folder"] = folder;
         prefs["manifest"] = manifest;
         SelectImpulse("");
@@ -260,7 +266,7 @@ internal sealed partial class MainWindow : Window
                     search.Clear();
                     Navigate("Apple Music", item);
                 }
-                else OpenApple(input);
+                else Toast("Paste a song, video, artist, album or playlist link.");
                 return;
         }
         if (page == "Videos") { Navigate("Videos", searchFor: input); return; }
@@ -280,20 +286,11 @@ internal sealed partial class MainWindow : Window
     }
     private void SignIn()
     {
-        if (apple.Authorized) { Navigate("Apple Music"); return; }
+        LeaveRoom();
+        if (apple.Authorized) { Run(apple.Show()); return; }
         login = true;
         Run(apple.SignIn());
         AccountUI();
-    }
-    private void OpenApple(string url)
-    {
-        if (!MusicSurface.IsMusic(url)) { Toast("Choose an Apple Music link."); return; }
-        login = false;
-        SwitchOutput(async _ =>
-        {
-            ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
-            await apple.Browse(url);
-        });
     }
     private string accountState = "";
     private bool wasApplePlaying;
@@ -307,42 +304,15 @@ internal sealed partial class MainWindow : Window
             switching?.Cancel();
             if (!openingSource) ReleaseLocal();
         }
-        if (isAndroid && apple.Playing && !wasApplePlaying && switching == null)
-        {
-            // A play request made in the interactive Apple window also
-            // hands off from Android. If it fails, don't mix both players.
-            SwitchOutput(_ => Task.CompletedTask);
-        }
         wasApplePlaying = apple.Playing;
-        if (authorized != apple.Authorized)
-        {
-            authorized = apple.Authorized;
-            if (authorized)
-            {
-                if (login) { login = false; Activate(); }
-                if (!Flag(prefs, "restoreApple"))
-                {
-                    prefs["restoreApple"] = true;
-                    Settings.Write(prefs);
-                }
-                // AccountUI repaints the visible collection below.
-                if (IsCloudPage) FetchLibrary(repaint: false);
-                else if (page == "Radio") FetchStations(repaint: false);
-                else if (page == "Discover" && !apple.Loading && !apple.Playing) PreloadLibrary();
-            }
-            else
-            {
-                ClearCollections(); Sidebar();
-            }
-            UpdateSongButtons();
-        }
+        if (login && apple.Authorized) { login = false; Activate(); }
         if (apple.SessionError != "") login = false;
         AccountUI();
         UpdatePlayback();
     }
     private void AccountUI()
     {
-        string state = $"{authorized}/{apple.SigningIn}/{apple.Checking}/{apple.SessionError}/{login}";
+        string state = $"{apple.Authorized}/{apple.SigningIn}/{apple.Checking}/{apple.SessionError}/{login}";
         if (accountState == state) return;
         accountState = state;
         // Opening the player may publish Checking synchronously. Toolbar

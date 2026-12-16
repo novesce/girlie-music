@@ -10,8 +10,8 @@ internal static class CatalogLink
     private static bool ValidId(string id) =>
         id.Length is > 0 and <= 20 && id[0] != '0' && id.All(char.IsAsciiDigit);
 
-    // Handle explicit song links before handing album and playlist pages to
-    // the browser. The last path component of an album link is the album ID.
+    // Handle explicit song links before opening album and playlist pages in
+    // the library. The last path component of an album link is the album ID.
     public static CatalogTarget Parse(string input, out string songId)
     {
         songId = "";

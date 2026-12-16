@@ -14,7 +14,6 @@
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="3" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="src/Apple/*.js" />
-    <EmbeddedResource Include="third_party/Kapple-Music/fairplay-libs.lock" LogicalName="GirlieMusic.fairplay-libs.lock" />
     <EmbeddedResource Include="assets/girlie-music.png" />
     <AvaloniaResource Include="assets/fonts/GoogleSans.ttf" />
     <None Update="assets/fonts/OFL.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -127,7 +127,6 @@ internal sealed partial class MainWindow
             if (string.IsNullOrEmpty(source))
             {
                 if (sourceCts != null) Toast("Still checking your music sources. Try again in a moment.");
-                else if (AndroidPlayer.Available && FavoriteSongs.Eligible(song)) OpenAndroid(song, download: true);
                 else Toast("No downloadable copy found. Set up sources in Downloads.");
                 return;
             }
@@ -318,9 +317,9 @@ internal sealed partial class MainWindow
         return button;
     }
 
-    private Control LinuxDownloads()
+    private Control DownloadsPage()
     {
-        var heading = Line("*,Auto,Auto,Auto", DisplayText(AndroidPlayer.Available ? "local music" : "downloads", AndroidPlayer.Available ? 26 : 44),
+        var heading = Line("*,Auto,Auto,Auto", DisplayText("downloads", 44),
             Btn("", RefreshDownloads, "reload", hint: "Refresh downloads"), Btn("Sources", ManageSources, "link"),
             Btn("Open folder", OpenDownloads, "open"));
         var filter = Input("Filter downloads");

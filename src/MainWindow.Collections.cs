@@ -26,6 +26,7 @@ internal sealed partial class MainWindow
     }
     private void ClearCollections()
     {
+        collectionRequest?.Cancel();
         loadingCollection = null;
         preloadExpires = null;
         ClearFavoriteFlags();
@@ -40,7 +41,7 @@ internal sealed partial class MainWindow
     {
         var list = loadingCollection;
         loadingCollection = null;
-        if (!apple.Authorized || list == null || closing) return;
+        if (api == null || list == null || closing) return;
         list.Receive(result);
         if (list == appleFavorites && list.Error == "")
         {
@@ -63,12 +64,13 @@ internal sealed partial class MainWindow
     }
     private void RequestCollection(AppleCollection list, bool more, bool favorites, string category, string id)
     {
-        if (!apple.Authorized || loadingCollection == list || (more && !list.NextOffset.HasValue)) return;
-        // MusicKit discards superseded requests. Keep the destination paired
+        if (api == null || (!ApiPersonal && category != "stations" && !category.StartsWith("catalog-", StringComparison.Ordinal)) ||
+            loadingCollection == list || (more && !list.NextOffset.HasValue)) return;
+        // Cancel superseded requests. Keep the destination paired
         // with the latest one, even if the user changes pages mid-request.
         loadingCollection = list;
         list.Begin(more);
-        Run(apple.Library(list.RequestOffset, favorites, category, id));
+        Run(LoadCollection(api, list, favorites, category, id));
     }
     private void PreloadLibrary()
     {
@@ -98,7 +100,7 @@ internal sealed partial class MainWindow
     }
     private void FetchStations(bool more = false, bool repaint = true)
     {
-        if (!apple.Authorized) { Run(apple.EnsurePlayer()); return; }
+        if (!ApiConnected) return;
         RequestCollection(stations, more, false, "stations", "");
         if (repaint && page == "Radio") RefreshPage();
     }

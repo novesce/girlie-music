@@ -142,6 +142,7 @@
         return /^[1-9][0-9]{0,19}$/.test(id) ? id : '';
     };
     let selectedVideo = '', videoLevel = null, watched = null, ended = false, blocked = false;
+    let rejectedRate = null;
     const currentVideo = m => {
         const item = m?.nowPlayingItem;
         if (!selectedVideo || item?.type !== 'musicVideo' || catalog(item) !== selectedVideo) return null;
@@ -152,8 +153,21 @@
     function watch(video) {
         watched?.removeEventListener('ended', finish);
         watched = video;
+        rejectedRate = null;
         ended = blocked = false;
         video?.addEventListener('ended', finish);
+    }
+    function videoSpeed(video, rate) {
+        if (rate === null) return true;
+        if (!Number.isFinite(rate) || rate < .5 || rate > 2) return false;
+        try {
+            if (video.playbackRate === rate) return true;
+            if (rejectedRate === rate || !('playbackRate' in video)) return false;
+            if ('preservesPitch' in video) video.preservesPitch = true;
+            video.playbackRate = rate;
+            rejectedRate = video.playbackRate === rate ? null : rate;
+        } catch { rejectedRate = rate; }
+        return rejectedRate === null;
     }
     const seconds = n => Number.isFinite(n) && n >= 0 ? n : 0;
     const duration = (m, video) => seconds(m.currentPlaybackDuration) || seconds(video.duration);
@@ -227,7 +241,7 @@
         };
     }
     globalThis.girlieKit = {
-        read(serial, id, previews, stationId = '', videoId = '', volume = null) {
+        read(serial, id, previews, stationId = '', videoId = '', volume = null, rate = null) {
             const m = instance();
             const ready = typeof m?.isAuthorized === 'boolean' && typeof m.setQueue === 'function';
             const owner = ready && m.isAuthorized ? m : null;
@@ -283,6 +297,7 @@
                 }
                 if (video !== watched) watch(video);
                 status.video = videoStatus(m, video);
+                if (!videoSpeed(video, rate)) status.video.speedUnsupported = true;
             } else if (ended) status.video = {playing: false, ended: true};
             ended = blocked = false;
             return status;

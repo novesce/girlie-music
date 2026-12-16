@@ -74,6 +74,7 @@ internal sealed class MediaProperties
 // continue to work on systems without a D-Bus session or with another owner.
 internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
 {
+    internal static readonly double[] PlaybackRates = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
     private const string Path = "/org/mpris/MediaPlayer2";
     private const long Second = 1_000_000;
     public ObjectPath ObjectPath => Path;
@@ -174,7 +175,16 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
         {
             if (property == nameof(player.Volume)) return Send("volume", Math.Clamp(v, 0, 1));
             if (property == nameof(player.Rate) && v == 0) return PauseAsync();
-            if (property == nameof(player.Rate) && v == 1) return Task.CompletedTask;
+            if (property == nameof(player.Rate))
+            {
+                lock (gate)
+                {
+                    if (v == player.Rate) return Task.CompletedTask;
+                    if (v < player.MinimumRate || v > player.MaximumRate)
+                        return Task.FromException(new DBusException("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported playback rate."));
+                }
+                return Send("setRate", PlaybackRates.MinBy(rate => Math.Abs(rate - v)));
+            }
         }
         return Task.FromException(new DBusException("org.freedesktop.DBus.Error.InvalidArgs", "Unsupported property value."));
     }
@@ -197,6 +207,9 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
                 PlaybackStatus = player.PlaybackStatus,
                 Metadata = player.Metadata,
                 Position = Position(),
+                Rate = player.Rate,
+                MinimumRate = player.MinimumRate,
+                MaximumRate = player.MaximumRate,
                 CanPlay = player.CanPlay,
                 CanPause = player.CanPause,
                 CanSeek = player.CanSeek,
@@ -210,7 +223,8 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
 
     private long Position()
     {
-        long elapsed = player.PlaybackStatus == "Playing" ? Stopwatch.GetElapsedTime(updated).Ticks / 10 : 0;
+        long elapsed = player.PlaybackStatus == "Playing"
+            ? (long)(Stopwatch.GetElapsedTime(updated).Ticks * player.Rate / 10) : 0;
         long current = player.Position + elapsed;
         return track is { Duration: > 0 } ? Math.Min(current, track.Duration) : current;
     }
@@ -229,6 +243,13 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
     {
         var seconds = Number(node);
         return seconds is > 0 and < 4e12 ? (long)Math.Round(seconds * Second) : 0;
+    }
+
+    internal static double RateFor(JsonObject state)
+    {
+        var rate = Number(state["rate"]);
+        return state["track"]?["stationId"] == null && (bool?)state["canRate"] != false &&
+            rate >= PlaybackRates[0] && rate <= PlaybackRates[^1] ? rate : 1;
     }
 
     private sealed record Track(string Id, string Title, string Artist, string Album, string Url, string Art, long Duration)
@@ -301,6 +322,10 @@ internal sealed class DesktopMedia : IMediaRoot, IMediaTransport, IDisposable
             Set(ref player.CanPlay, loaded, nameof(player.CanPlay));
             Set(ref player.CanPause, loaded, nameof(player.CanPause));
             bool canSkip = loaded && state["track"]?["stationId"] == null;
+            bool canRate = canSkip && (bool?)state["canRate"] != false;
+            Set(ref player.MinimumRate, canRate ? PlaybackRates[0] : 1, nameof(player.MinimumRate));
+            Set(ref player.MaximumRate, canRate ? PlaybackRates[^1] : 1, nameof(player.MaximumRate));
+            Set(ref player.Rate, canRate ? RateFor(state) : 1, nameof(player.Rate));
             Set(ref player.CanGoPrevious, canSkip, nameof(player.CanGoPrevious));
             Set(ref player.CanGoNext, canSkip, nameof(player.CanGoNext));
             Set(ref player.Shuffle, (bool?)state["shuffle"] == true, nameof(player.Shuffle));

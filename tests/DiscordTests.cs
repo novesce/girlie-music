@@ -120,6 +120,23 @@ internal static class DiscordTests
         await Write(stream, 3, ping, token);
         Check(JsonNode.DeepEquals(ping, await Read(stream, 4, token)), "pong payload");
 
+        if (transition == "pause")
+        {
+            foreach (double rate in new[] { 2, 0.5, 1 })
+            {
+                song["rate"] = rate == 1 ? 2 : rate;
+                if (rate == 1) song["track"]!["stationId"] = "ra.321";
+                before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                client.Update(song);
+                var timestamps = (await Activity(stream, token))["activity"]!["timestamps"]!;
+                after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                start = (long)timestamps["start"]!;
+                end = (long)timestamps["end"]!;
+                Check(start >= before - 28 / rate && start <= after - 28 / rate && end - start == 244 / rate,
+                    "wall-clock timestamps for fast, slow and live playback");
+            }
+        }
+
         var update = Song();
         switch (transition)
         {

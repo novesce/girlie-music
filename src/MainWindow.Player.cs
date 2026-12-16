@@ -16,15 +16,15 @@ internal sealed partial class MainWindow
     private LosslessTrack? lossless;
     private bool openingSource;
     private bool isLocal => localInfo.Count != 0;
-    private bool isVideo => !isAndroid && !isLocal && apple.IsVideo;
-    private bool isStation => !isAndroid && !isLocal && apple.IsStation;
-    private bool loading => !isAndroid && (isLocal ? openingSource || local.Loading : apple.Loading);
+    private bool isVideo => !isLocal && apple.IsVideo;
+    private bool isStation => !isLocal && apple.IsStation;
+    private bool loading => isLocal ? openingSource || local.Loading : apple.Loading;
     private bool offline => TextOf(localInfo, "kind") == "download";
     private bool direct => TextOf(localInfo, "kind") == "direct";
-    private bool playing => isAndroid ? androidNow!.Playing : isLocal ? local.Playing : apple.Playing;
-    private double position => isAndroid ? AndroidPosition : isLocal ? local.Position : apple.Position;
-    private double duration => isAndroid ? androidNow!.Duration : isLocal ? local.Duration : apple.Duration;
-    private JsonObject current => isAndroid ? androidTrack : isLocal ? localInfo : apple.Track;
+    private bool playing => isLocal ? local.Playing : apple.Playing;
+    private double position => isLocal ? local.Position : apple.Position;
+    private double duration => isLocal ? local.Duration : apple.Duration;
+    private JsonObject current => isLocal ? localInfo : apple.Track;
     private JsonObject nowPlaying => isStation ? apple.RadioSong ?? current : current;
     private bool shuffle, hasSession, seeking, volumeUpdating, discordActive, radioDeck;
     private int repeat;
@@ -40,20 +40,10 @@ internal sealed partial class MainWindow
     private readonly SemaphoreSlim transition = new(1, 1);
     private async void SwitchOutput(Func<CancellationToken, Task> start)
     {
-        try { await ChangePlayer(start, desktop: true); }
-        catch (OperationCanceledException) { }
-        catch (IOException ex) { if (!closing) Toast(ex.Message); }
-        catch (Exception) { if (!closing) Toast("Couldn’t switch playback. Choose a song and try again."); }
-    }
-
-    private async Task ChangePlayer(Func<CancellationToken, Task> start, bool desktop,
-        CancellationToken lifetime = default)
-    {
+        LeaveRoom();
         if (closing) return;
-        if (!desktop) androidIdle.Reset();
-        ++switchVersion;
         switching?.Cancel();
-        using var next = CancellationTokenSource.CreateLinkedTokenSource(androidLifetime.Token, lifetime);
+        using var next = new CancellationTokenSource();
         switching = next;
         try
         {
@@ -61,20 +51,13 @@ internal sealed partial class MainWindow
             try
             {
                 next.Token.ThrowIfCancellationRequested();
-                if (desktop && AndroidPlayer.Available)
-                {
-                    if (!await AndroidPlayer.PauseForDesktopAsync(next.Token))
-                    {
-                        if (isAndroid && apple.Playing) await apple.Pause();
-                        throw new IOException("Couldn’t confirm that Android paused. Pause it before starting another song.");
-                    }
-                    next.Token.ThrowIfCancellationRequested();
-                    if (isAndroid) SetAndroid(null);
-                }
                 await start(next.Token);
             }
             finally { transition.Release(); }
         }
+        catch (OperationCanceledException) { }
+        catch (IOException ex) { if (!closing) Toast(ex.Message); }
+        catch (Exception) { if (!closing) Toast("Couldn’t switch playback. Choose a song and try again."); }
         finally { if (switching == next) switching = null; }
     }
 
@@ -170,15 +153,13 @@ internal sealed partial class MainWindow
     }
     private void Toggle()
     {
-        if (isAndroid) { AndroidControl(playing ? "pause" : "play"); return; }
+        LeaveRoom();
         if (openingSource || isLocal && local.Loading) Stop();
         else if (isLocal) local.Toggle();
         else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
         else if (page == "Downloads")
         {
-            if (downloadTab == DownloadTab.Android) AndroidControl("play-pause");
-            else if (downloadTab == DownloadTab.Shared) Toast("Choose a song from the shared folder.");
-            else if (downloads.Count > 0) PlayDownload(0);
+            if (downloads.Count > 0) PlayDownload(0);
             else Toast("Save a song first to play it offline.");
         }
         else if (page == "Queue" && Songs().Count > 0) PlayQueued(0);
@@ -188,7 +169,7 @@ internal sealed partial class MainWindow
     }
     private void Pause()
     {
-        if (isAndroid) { AndroidControl("pause"); return; }
+        LeaveRoom();
         if (openingSource || isLocal && local.Loading) { Stop(); return; }
         if (isLocal) local.Pause();
         else Run(apple.Pause());
@@ -196,7 +177,6 @@ internal sealed partial class MainWindow
     }
     private void Stop()
     {
-        if (isAndroid) { AndroidControl("stop"); return; }
         SwitchOutput(async _ =>
         {
             ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
@@ -206,18 +186,15 @@ internal sealed partial class MainWindow
     }
     private void Seek(double value)
     {
-        if (isAndroid) return;
+        LeaveRoom();
         value = Math.Clamp(value, 0, Math.Max(duration, 0));
         if (isLocal) local.Seek(value);
         else Run(apple.Seek(value));
     }
     private void Advance(bool back = false, bool ended = false)
     {
-        if (isAndroid)
-        {
-            if (!ended) AndroidControl(back ? "previous" : "next");
-            return;
-        }
+        if (ended && following != null) return;
+        LeaveRoom();
         if (ended && !Flag(prefs, "autoplay", true) && repeat != 2) return;
         if (isStation) { Toast("Choose a station in Radio to change channels."); return; }
         if (back && position > 4) { Seek(0); return; }
@@ -246,18 +223,19 @@ internal sealed partial class MainWindow
     private void MediaCommand(string action, double value)
     {
         if (closing) return;
-        if (isAndroid && action is "play" or "pause" or "previous" or "next" or "stop")
-        {
-            AndroidControl(action);
-            return;
-        }
-        if (isAndroid && action is "seek" or "setShuffle" or "setRepeat" or "volume") return;
         switch (action)
         {
             case "raise": if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal; Activate(); break;
             case "quit": Close(); break;
             case "seek": Seek(value); break;
             case "volume": SetVolume(value); break;
+            case "setRate":
+                if (isLocal || apple.CanChangeSpeed)
+                {
+                    prefs["playbackSpeed"] = value;
+                    SaveSettings();
+                }
+                break;
             case "setShuffle": shuffle = value != 0; BuildDeck(); UpdatePlayback(); break;
             case "setRepeat": repeat = (int)value; BuildDeck(); UpdatePlayback(); break;
             case "pause": Pause(); break;
@@ -296,8 +274,10 @@ internal sealed partial class MainWindow
             ["playing"] = playing,
             ["position"] = position,
             ["duration"] = duration,
-            ["shuffle"] = !isAndroid && shuffle,
-            ["repeat"] = isAndroid ? 0 : repeat,
+            ["rate"] = isLocal ? local.Speed : apple.EffectiveSpeed,
+            ["canRate"] = isLocal || apple.CanChangeSpeed,
+            ["shuffle"] = shuffle,
+            ["repeat"] = repeat,
             ["volume"] = volume
         };
         media.Update(state);
@@ -305,7 +285,7 @@ internal sealed partial class MainWindow
         {
             discordActive = true;
             state["enabled"] = true; state["id"] = TextOf(prefs, "discordId");
-            state["local"] = isLocal || isAndroid; state["shareLocal"] = Flag(prefs, "discordLocal");
+            state["local"] = isLocal; state["shareLocal"] = Flag(prefs, "discordLocal");
             state["art"] = Flag(prefs, "discordArt", true); Send("discord", state);
         }
         else if (discordActive) { discordActive = false; Send("discord", new { enabled = false }); }
@@ -313,7 +293,7 @@ internal sealed partial class MainWindow
     private void UpdatePlayback()
     {
         if (closing || play == null) return;
-        if (radioDeck != isStation || androidDeck != isAndroid) BuildDeck();
+        if (radioDeck != isStation) BuildDeck();
         var song = nowPlaying;
         var id = TextOf(song, "id"); var title = TextOf(song, "title");
         if (playing && !offline && !direct && !isVideo && !isStation && id.Length > 0 && id != recorded)
@@ -321,7 +301,7 @@ internal sealed partial class MainWindow
             recorded = id;
             if (Flag(prefs, "historyEnabled", true)) Send("recent", new { track = song });
         }
-        var label = isAndroid ? "Apple Music · Android" : isLocal ? (loading ? "Buffering…" : SourceLabel()) :
+        var label = isLocal ? (loading ? "Buffering…" : SourceLabel()) :
             isVideo ? (loading ? "Loading video…" : "Apple Music video") :
             apple.Loading ? "Loading Apple Music…" : apple.Preview ? "Apple Music preview" :
             isStation ? "Live  ·  " + (apple.RadioSong == null ? "Apple Music Radio" : TextOf(current, "title")) :
@@ -360,8 +340,7 @@ internal sealed partial class MainWindow
             art.Cursor = Hand;
             art.PointerPressed += (_, _) =>
             {
-                if (isAndroid) { downloadTab = DownloadTab.Android; Navigate("Downloads"); }
-                else if (isVideo) Run(apple.Show());
+                if (isVideo) Run(apple.Show());
                 else Navigate(offline || direct ? "Downloads" : isStation ? "Radio" : "Apple Music");
             };
             now.Child = direct && lossless != null && !mini ?
@@ -375,7 +354,7 @@ internal sealed partial class MainWindow
             UpdateSongButtons();
         }
         if (!seeking) { seek.Maximum = Math.Max(1, duration); seek.Value = position; }
-        seek.IsEnabled = duration > 0 && !isStation && !isAndroid;
+        seek.IsEnabled = duration > 0 && !isStation;
         elapsed.Text = TimeText(position); remaining.Text = isStation ? "LIVE" : TimeText(duration);
         UpdatePagePlayback(); Report();
     }
@@ -447,18 +426,17 @@ internal sealed partial class MainWindow
     {
         deckId = "";
         radioDeck = isStation;
-        androidDeck = isAndroid;
         seeking = false;
         now = new Border();
         play = TransportButton("play", Toggle, "Play", true);
         var controls = Row(mini ? 9 : 13);
         controls.ZIndex = 1;
         controls.HorizontalAlignment = HorizontalAlignment.Center;
-        if (!radioDeck && !androidDeck && !mini) controls.Children.Add(Mode("shuffle", "Shuffle", shuffle));
+        if (!radioDeck && !mini) controls.Children.Add(Mode("shuffle", "Shuffle", shuffle));
         if (!radioDeck) controls.Children.Add(TransportButton("previous", () => Advance(true), "Previous"));
         controls.Children.Add(play);
         if (!radioDeck) controls.Children.Add(TransportButton("next", () => Advance(), "Next"));
-        if (!radioDeck && !androidDeck && !mini) controls.Children.Add(Mode("repeat", new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat], repeat > 0));
+        if (!radioDeck && !mini) controls.Children.Add(Mode("repeat", new[] { "Repeat off", "Repeat list", "Repeat song" }[repeat], repeat > 0));
         Button Mode(string name, string hint, bool enabled)
         {
             var btn = Btn("", () => Command(name), name, hint: hint);
@@ -473,12 +451,7 @@ internal sealed partial class MainWindow
         seek.PointerCaptureLost += (_, _) => { if (seeking) Seek(seek.Value); seeking = false; };
         seek.KeyUp += (_, _) => Seek(seek.Value);
         var transport = Col(2, controls);
-        if (androidDeck)
-        {
-            elapsed.HorizontalAlignment = HorizontalAlignment.Center;
-            transport.Children.Add(elapsed);
-        }
-        else if (!radioDeck) transport.Children.Add(Line("Auto,*,Auto", elapsed, seek, remaining));
+        if (!radioDeck) transport.Children.Add(Line("Auto,*,Auto", elapsed, seek, remaining));
         transport.MaxWidth = 580;
         mute = Btn("", () => Command("mute"), volume > 0 ? "volume" : "muted", hint: "Mute");
         volumeBar = DeckSlider("Volume", volume);
@@ -492,13 +465,9 @@ internal sealed partial class MainWindow
             tools.Children.Add(Btn("", TimerMenu, "timer", hint: "Sleep timer"));
             tools.Children.Add(Btn("", () => Navigate("Queue"), "queue", hint: "Open queue"));
         }
-        if (androidDeck) tools.Children.Add(Btn("", AndroidVolume, "volume", hint: "Android media volume"));
-        else
-        {
-            tools.Children.Add(mute);
-            if (mini) volumeBar.Width = 64;
-            tools.Children.Add(volumeBar);
-        }
+        tools.Children.Add(mute);
+        if (mini) volumeBar.Width = 64;
+        tools.Children.Add(volumeBar);
         tools.Children.Add(Btn("", Mini, "mini", hint: mini ? "Full player" : "Mini player"));
         tools.HorizontalAlignment = HorizontalAlignment.Right;
         var rose = Color.Parse(Accent);

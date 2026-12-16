@@ -28,7 +28,6 @@ internal static class Settings
         ["allowPreviews"] = false,
         ["preferLossless"] = false,
         ["downloadTemplate"] = DownloadName.Templates[0],
-        ["restoreApple"] = false,
         ["keys"] = new JsonObject(),
         ["profiles"] = new JsonArray(),
         ["discordEnabled"] = false,

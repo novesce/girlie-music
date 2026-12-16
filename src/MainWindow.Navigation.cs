@@ -113,7 +113,7 @@ internal sealed partial class MainWindow
         bar.BorderThickness = new(1);
         var side = Btn("", () => Command("side"), "list", hint: "Show sidebar");
         side.IsVisible = !rail.IsVisible;
-        account = Btn("", () => { if (authorized || (Flag(prefs, "restoreApple") && !login)) Navigate("Apple Music"); else SignIn(); });
+        account = Btn("", SignIn);
         UpdateAccount();
         var region = Btn(Market.ToUpperInvariant(), ChooseMarket, "globe", hint: Markets.GetValueOrDefault(Market, Market));
         region.Padding = new(8, 4);
@@ -135,11 +135,11 @@ internal sealed partial class MainWindow
 
     private void UpdateAccount()
     {
-        var label = authorized ? "Apple Library" : apple.Checking ? "Connecting…" :
-            apple.SigningIn ? "Signing in…" : Flag(prefs, "restoreApple") && apple.SessionError == "" ? "Apple Library" : "Sign in";
+        var label = apple.Authorized ? "Playback account" : apple.Checking ? "Connecting…" :
+            apple.SigningIn ? "Signing in…" : "Sign in";
         var avatar = new Border { Width = 32, Height = 32, CornerRadius = new(16),
-            BorderBrush = Ink(authorized ? Accent : "#7d7884"), BorderThickness = new(1),
-            Child = Icon("user", 17, authorized ? Accent : "#e7e3eb") };
+            BorderBrush = Ink(apple.Authorized ? Accent : "#7d7884"), BorderThickness = new(1),
+            Child = Icon("user", 17, apple.Authorized ? Accent : "#e7e3eb") };
         account.Padding = new(4, 2);
         account.Content = label == "Sign in" && rail.IsVisible ? Row(8, avatar, Txt(label, 14)) : avatar;
         ToolTip.SetTip(account, label);
@@ -207,7 +207,7 @@ internal sealed partial class MainWindow
             var create = Link("New playlist", "list", () => EditPlaylist(false));
             links.Children.Add(create);
         }
-        var lower = Col(1, Link("Commands", "command", Palette), Nav("Preferences", "settings"));
+        var lower = Col(1, Link("Music tools", "settings", OpenTools), Link("Commands", "command", Palette), Nav("Preferences", "settings"));
         rail.Child = Rows("*,Auto", new ScrollViewer { Content = links }, lower);
     }
 }
