@@ -31,11 +31,16 @@ internal sealed class MusicSurface : IMusicSurface
         var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "girlie-music", "firefox");
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        // Only initialize the dedicated player. Preserve an existing custom user.js.
+        InitializeProfile(profile);
+        return profile;
+    }
+
+    internal static void InitializeProfile(string profile)
+    {
+        // Upgrade only Girlie's exact defaults. Preserve custom preferences.
         var file = new FileInfo(Path.Combine(profile, "user.js"));
         if (file.LinkTarget != null) throw new IOException();
-        if (!file.Exists || file.Length == 0)
-            File.WriteAllText(file.FullName, """
+        const string original = """
                 user_pref("browser.shell.checkDefaultBrowser", false);
                 user_pref("browser.startup.page", 0);
                 user_pref("browser.aboutwelcome.enabled", false);
@@ -44,8 +49,23 @@ internal sealed class MusicSurface : IMusicSurface
                 user_pref("browser.tabs.warnOnClose", false);
                 user_pref("media.hardwaremediakeys.enabled", false);
                 user_pref("media.eme.enabled", true);
-                """);
-        return profile;
+                """;
+        if (file.Exists && file.Length != 0 &&
+            (file.Length > original.Length + 8 || File.ReadAllText(file.FullName).TrimEnd() != original)) return;
+        // A dedicated, single-tab player doesn't need spare content processes
+        // or a set of rendered history pages. Leave its HTTP disk cache intact.
+        const string lean = """
+                user_pref("dom.ipc.processPrelaunch.enabled", false);
+                user_pref("browser.sessionhistory.max_total_viewers", 0);
+                user_pref("browser.cache.memory.capacity", 8192);
+                """;
+        var temporary = Path.Combine(profile, ".user-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(temporary, original + "\n" + lean + "\n");
+            File.Move(temporary, file.FullName, true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private async Task Start(bool interactive)

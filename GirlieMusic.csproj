@@ -11,6 +11,7 @@
     <OptimizationPreference>Speed</OptimizationPreference>
   </PropertyGroup>
   <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="3" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="src/Apple/*.js" />
     <EmbeddedResource Include="third_party/Kapple-Music/fairplay-libs.lock" LogicalName="GirlieMusic.fairplay-libs.lock" />

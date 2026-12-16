@@ -10,17 +10,23 @@
     };
     // The selected chart can be in a different country from the subscriber.
     // Apple Music can be authorized there but still offer only previews.
-    // Cache only for this document and discard it on sign-out.
-    let storefront = '';
-    async function matchStorefront(m) {
-        if (!storefront) {
-            const reply = await m.api.music('/v1/me/storefront');
-            const country = reply?.data?.data?.[0]?.id;
-            if (m !== instance() || !m.isAuthorized || !/^[a-z]{2}$/.test(country))
-                throw new Error();
-            storefront = country;
-        }
-        return storefront === m.storefrontId;
+    // One lookup per authorized session. Queue requests share the warm-up.
+    let storefront = '', store = null;
+    async function lookupStore(session) {
+        // Release any waiting selection on logout or instance replacement.
+        // The old network request may still finish, but cannot set our store.
+        const changed = new Promise(resolve => { session.release = resolve; });
+        const reply = await Promise.race([session.m.api.music('/v1/me/storefront'), changed]);
+        const country = reply?.data?.data?.[0]?.id;
+        if (session !== store || session.m !== instance() || !session.m.isAuthorized ||
+            reply?.data?.errors?.length || typeof country !== 'string' || !/^[a-z]{2}$/.test(country))
+            throw new Error();
+        storefront = country;
+    }
+    function prepareStore(session) {
+        return session.lookup ??= lookupStore(session).finally(() => {
+            session.lookup = session.release = null;
+        });
     }
     // A live stream can restart its media element after pause(). End that
     // stream instead. The desktop keeps the station ID for the next Play.
@@ -77,9 +83,12 @@
                     }
                     if (m.isAuthorized) {
                         phase = 'checking';
-                        const matches = await matchStorefront(m);
+                        const session = store;
+                        if (session?.m !== m) throw new Error();
+                        if (!storefront) await prepareStore(session);
                         if (serial !== last) continue;
-                        if (!matches) {
+                        if (store !== session || m !== instance() || !m.isAuthorized) throw new Error();
+                        if (storefront !== m.storefrontId) {
                             phase = 'storefront';
                             continue;
                         }
@@ -220,9 +229,16 @@
     globalThis.girlieKit = {
         read(serial, id, previews, stationId = '', videoId = '', volume = null) {
             const m = instance();
-            if (!m || typeof m.isAuthorized !== 'boolean' || typeof m.setQueue !== 'function')
-                return null;
-            if (!m.isAuthorized) { storefront = ''; unwatchRadio(); }
+            const ready = typeof m?.isAuthorized === 'boolean' && typeof m.setQueue === 'function';
+            const owner = ready && m.isAuthorized ? m : null;
+            const changed = owner !== (store?.m ?? null);
+            if (changed) {
+                store?.release?.();
+                storefront = '';
+                store = owner ? {m: owner} : null;
+                unwatchRadio();
+            }
+            if (!ready) return null;
             if ((id || stationId || videoId !== '') && serial !== last) {
                 const numeric = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value);
                 const song = stationId === '' && videoId === '' && numeric(id);
@@ -242,6 +258,10 @@
                     pending = null;
                     phase = 'failed';
                 }
+            } else if (changed && store) {
+                // Warm once on authorization. A failed lookup is retried only
+                // on a selection, never by the desktop's idle polling timer.
+                prepareStore(store).catch(() => {});
             }
             // MediaSession titles may be translated after a storefront change.
             // Use only a numeric catalog ID to match the original selection.

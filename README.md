@@ -51,10 +51,13 @@ If you previously used `./install.sh`, your per-user launcher and menu entry
 may still take precedence. Run `/usr/bin/girlie-music` to try the packaged
 version. Both installations use the same preferences and library.
 
-The [packaging workflow](https://github.com/novesce/avernella-packaging/actions/workflows/girlie-music.yml)
-checks `main` for updates. The AUR recipe verifies the published Debian package's
-SHA-256 and repackages it for pacman. The source build below remains available
-for development and the optional Android runtime probe.
+Each push to `main` starts a [Debian build](https://github.com/novesce/girlie-music/actions/workflows/debian.yml)
+for each new first-parent commit, including multi-commit pushes. The separate
+[Avernella workflow](https://github.com/novesce/avernella-packaging/actions/workflows/girlie-music.yml)
+checks the queue on a five-minute schedule, tests and publishes revisions in
+order, and updates `girlie-music-bin` on the AUR. Scheduling and tests can delay
+publication. The AUR recipe checks the published Debian package's SHA-256 and
+repackages it for pacman.
 
 ## Install on Arch Linux or CachyOS
 
@@ -201,6 +204,10 @@ If the player closed, reopen **Apple Library**. The first launch can
 take a little longer while Firefox downloads its Widevine component.
 Girlie enables [protected media](https://support.mozilla.org/en-US/kb/enable-drm)
 in its dedicated profile. It leaves your normal Firefox profile alone.
+The hidden player uses a smaller viewport. Girlie's default profile skips
+spare content processes, limits the in-memory HTTP cache to 8 MiB and
+disables rendered history pages. Custom `user.js` settings are preserved.
+Sign-in and music videos still open at normal size.
 If you previously signed in using Girlie’s Chrome player, sign in again
 unless you already used Girlie’s separate Firefox profile. Girlie does
 not transfer cookies between browsers.
@@ -596,10 +603,15 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | Optional native loader test files | `~/.local/share/girlie-music/android-runtime/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
+| Public Discover artwork (up to 32 MiB) | `~/.cache/girlie-music/chart-artwork/` |
 | Installed builds | `~/.local/lib/girlie-music/releases/` |
 
 Keep the player profile private. Girlie sends catalog searches to Apple
-when submitted. The chart cache excludes queries and audio.
+when submitted. Girlie reuses recent search results in memory for up to two
+minutes. While Discover is open, an authorized session can preload the first
+page of songs in memory. Girlie's chart cache excludes personal library data,
+searches and audio. The decoded artwork cache targets 96 covers or four
+million pixels, whichever comes first.
 
 ```bash
 ./build.sh

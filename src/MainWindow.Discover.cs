@@ -93,7 +93,7 @@ internal sealed partial class MainWindow
         var song = songs[index];
         var title = TextOf(song, "title");
         var artist = TextOf(song, "artist");
-        var art = Cover(TextOf(song, "artwork"), 200);
+        var art = Cover(TextOf(song, "artwork"), 200, chart: true);
         art.Width = double.NaN;
         art.SizeChanged += (_, e) =>
         {
@@ -126,7 +126,7 @@ internal sealed partial class MainWindow
     {
         var track = songs[index];
         string title = TextOf(track, "title");
-        var art = Cover(TextOf(track, "artwork"), 720, panorama: true);
+        var art = Cover(TextOf(track, "artwork"), 720, panorama: true, chart: true);
         art.Width = art.Height = double.NaN;
         art.CornerRadius = new(0);
         var background = new Grid { ColumnDefinitions = new("37*,63*") };

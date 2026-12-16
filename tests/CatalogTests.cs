@@ -2,6 +2,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
 
 namespace GirlieMusic;
 
@@ -53,6 +54,70 @@ internal static class CatalogTests
         }
     }
 
+    private sealed class Clock : TimeProvider
+    {
+        public long Seconds;
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
+    }
+
+    private sealed class DelayedChart : HttpMessageHandler
+    {
+        public readonly TaskCompletionSource Requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Calls;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Interlocked.Increment(ref Calls);
+            Requested.TrySetResult();
+            await Release.Task.WaitAsync(token);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Chart) };
+        }
+    }
+
+    private static async Task ExpiredChart(string folder, string file)
+    {
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddHours(-3));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var handler = new DelayedChart();
+        using var http = new HttpClient(handler);
+        var replies = Channel.CreateUnbounded<(JsonObject Data, CancellationToken Token)>();
+        var posted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new Client((_, json, _, token) =>
+        {
+            var data = JsonNode.Parse(json)!.AsObject();
+            replies.Writer.TryWrite((data, token));
+            // Keep the worker inside the final post while the UI revisits.
+            if ((bool?)data["unchanged"] == true) posted.Task.Wait(timeout.Token);
+        }, new Catalog(http, folder));
+        try
+        {
+            const string args = """{"market":"th","refresh":false}""";
+            client.Dispatch("charts", args);
+            await handler.Requested.Task.WaitAsync(timeout.Token);
+            var saved = await replies.Reader.ReadAsync(timeout.Token);
+            Check((bool?)saved.Data["refreshing"] == true && (bool?)saved.Data["cached"] == true &&
+                  (string?)saved.Data["tracks"]![0]!["id"] == "123", "expired chart appears before Apple responds");
+            client.Dispatch("charts", args);
+            Check(!saved.Token.IsCancellationRequested, "duplicate navigation reuses the request");
+            handler.Release.SetResult();
+            var final = await replies.Reader.ReadAsync(timeout.Token);
+            Check(handler.Calls == 1 && final.Data["refreshing"] == null && (bool?)final.Data["unchanged"] == true,
+                "identical update avoids a second redraw");
+            client.Dispatch("charts", args);
+            Check(final.Token.IsCancellationRequested, "a posted result is no longer pending");
+            posted.SetResult();
+            var revisit = await replies.Reader.ReadAsync(timeout.Token);
+            Check((bool?)revisit.Data["cached"] == true && handler.Calls == 1, "revisit gets its own cached reply");
+        }
+        finally
+        {
+            posted.TrySetResult();
+            await client.Close();
+        }
+    }
+
     private static void Check(bool ok, string reason)
     {
         if (!ok) throw new Exception("Catalog test failed: " + reason);
@@ -97,12 +162,28 @@ internal static class CatalogTests
             Check(Fetch(refresh: true)["stale"]!.GetValue<bool>() && stub.Requests.Count == 2,
                 "bad refresh keeps last good chart");
             string cacheFile = folder.GetFiles().Single().FullName;
+            ExpiredChart(folder.FullName, cacheFile).GetAwaiter().GetResult();
             File.SetLastWriteTimeUtc(cacheFile, DateTime.UtcNow.AddHours(-3));
             stub.Status = HttpStatusCode.BadGateway;
             Check(Fetch()["stale"]!.GetValue<bool>() && stub.Requests.Count == 3, "expired chart when offline");
             Reject<HttpRequestException>(() => Fetch(market: "us"));
+            stub.Status = HttpStatusCode.OK;
+            stub.Body = Chart.Replace("ใจ", "New chart");
+            string? intermediate = null;
+            JsonObject Update(bool refresh) => JsonNode.Parse(catalog.Fetch(
+                new() { ["market"] = "th", ["refresh"] = refresh }, default,
+                json => intermediate = json).GetAwaiter().GetResult())!.AsObject();
+            var changed = Update(false);
+            Check(intermediate != null && changed["unchanged"] == null &&
+                  (string?)changed["tracks"]![0]!["title"] == "New chart", "changed chart replaces cached rows");
+            intermediate = null;
+            Update(true);
+            Check(intermediate == null, "explicit refresh skips the early reply");
+            stub.Status = HttpStatusCode.BadGateway;
             File.WriteAllText(cacheFile, "{");
             Reject<HttpRequestException>(() => Fetch());
+            Reject<HttpRequestException>(() => Update(false));
+            Check(intermediate == null, "damaged cache never publishes a chart");
 
             stub.Status = HttpStatusCode.OK;
             stub.Body = Search;
@@ -121,6 +202,12 @@ internal static class CatalogTests
                   (string?)video["url"] == "https://music.apple.com/th/music-video/example/6816859318" &&
                   (string?)video["artwork"] == "https://is1-ssl.mzstatic.com/cover.jpg" &&
                   (int?)video["duration"] == 204 && video["previewUrl"] == null, "video metadata without previews");
+            int existing = stub.Requests.Count;
+            Check((string?)Fetch("ABC & ก")["tracks"]![0]!["title"] == "Song" &&
+                  (string?)Fetch("ABC & ก", videos: true)["tracks"]![0]!["kind"] == "music-video" &&
+                  stub.Requests.Count == existing, "history reuses songs and videos separately");
+            Fetch("ABC & ก", market: "us");
+            Check(stub.Requests.Count == existing + 1, "search cache separates storefronts");
             Check((string?)Fetch("songs")["tracks"]!.AsArray().Single()!["id"] == "123", "video results cannot enter a song list");
             Check(folder.GetFiles().Length == 1 && File.ReadAllText(cacheFile) == "{", "search does not write to disk");
             stub.Body = """{"results":[]}""";
@@ -136,10 +223,22 @@ internal static class CatalogTests
             stub.Body = Chart;
             Check(Fetch()["tracks"]!.AsArray().Count == 1, "search cooldown does not block charts");
 
-            catalog = new Catalog(client, folder.FullName);
+            var clock = new Clock();
+            catalog = new Catalog(client, folder.FullName, clock);
             stub.Body = Search;
             attempts = stub.Requests.Count;
-            for (int i = 0; i < 20; i++) Fetch("example");
+            Fetch("example");
+            clock.Seconds = 119;
+            Fetch("example");
+            Check(stub.Requests.Count == attempts + 1, "cached searches consume no quota");
+            clock.Seconds = 120;
+            Fetch("example");
+            Check(stub.Requests.Count == attempts + 2, "search expires after two minutes");
+            Fetch("example", refresh: true);
+            Check(stub.Requests.Count == attempts + 3, "explicit refresh bypasses search cache");
+            for (int i = 0; i < 16; i++) Fetch($"example {i}");
+            Fetch("example");
+            Check(stub.Requests.Count == attempts + 20, "search cache evicts its oldest entry");
             Reject<HttpRequestException>(() => Fetch("over budget"));
             Reject<HttpRequestException>(() => Fetch("over budget", videos: true));
             Check(stub.Requests.Count == attempts + 20, "local search limit");

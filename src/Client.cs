@@ -6,25 +6,31 @@ namespace GirlieMusic;
 
 internal sealed class Client
 {
-    private readonly Catalog catalog = new();
+    private readonly Catalog catalog;
     internal delegate void Reply(string topic, string json, string error, CancellationToken token = default);
     private readonly Reply post;
     private readonly Lazy<DiscordPresence> discord;
-    private readonly Library library;
+    private readonly Lazy<Library> library = new(() => new Library(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "girlie-music", "library.json")));
     private readonly Playback playback = new();
     private readonly CancellationTokenSource lifetime = new();
     private readonly Channel<(string topic, string args)> commands =
         Channel.CreateUnbounded<(string, string)>(new() { SingleReader = true, SingleWriter = true });
     private readonly Task worker;
-    private readonly Dictionary<string, (CancellationTokenSource cts, Task task)> active = [];
+    private readonly Dictionary<string, Operation> active = [];
+    private sealed class Operation(CancellationTokenSource cancellation, string? request)
+    {
+        public CancellationTokenSource Cancellation { get; } = cancellation;
+        public Task Work { get; set; } = Task.CompletedTask;
+        public volatile string? PendingCatalog = request;
+    }
 
-    public Client(Reply post)
+    public Client(Reply post, Catalog? catalog = null)
     {
         this.post = post;
+        this.catalog = catalog ?? new Catalog();
         discord = new(() => new DiscordPresence(status =>
             post("discordStatus", new JsonObject { ["status"] = status }.ToJsonString(), "")));
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        library = new Library(Path.Combine(home, "girlie-music", "library.json"));
         worker = Task.Run(Process);
     }
 
@@ -47,16 +53,19 @@ internal sealed class Client
         }
         if (active.TryGetValue(key, out var last))
         {
-            if (topic == "download" && !last.task.IsCompleted) return;
-            last.cts.Cancel();
+            // Repeated navigation to the very same catalog page can safely
+            // await the original reply. Different terms/markets cancel it.
+            if (topic == "download" && !last.Work.IsCompleted || last.PendingCatalog == json) return;
+            last.Cancellation.Cancel();
             if (topic == "cancelDownload") return;
-            last.cts.Dispose();
+            last.Cancellation.Dispose();
         }
         if (topic == "cancelDownload") return;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = cts.Token;
         var retained = topic == "download" ? reuse?.Retain() : null;
-        var task = Task.Run(async () =>
+        var operation = new Operation(cts, topic is "search" or "charts" ? json : null);
+        operation.Work = Task.Run(async () =>
         {
             using var stream = retained;
             try
@@ -69,7 +78,8 @@ internal sealed class Client
                 }
                 string payload = topic switch
                 {
-                    "charts" or "search" => await catalog.Fetch(args, token),
+                    "charts" => await catalog.Fetch(args, token, saved => post(topic, saved, "", token)),
+                    "search" => await catalog.Fetch(args, token),
                     "downloads" => new Downloads((string)args["music"]!).List(),
                     "download" => await new Downloads((string)args["music"]!).Save(
                         (string)args["source"]!, (stage, fraction) => post("downloadProgress",
@@ -77,12 +87,16 @@ internal sealed class Client
                         token, (string?)args["trackId"], (string?)args["trackName"], buffered: stream?.Buffer != null),
                     _ => throw new InvalidOperationException("Unknown request.")
                 };
+                // End coalescing before posting. The UI may consume the reply
+                // and revisit this page before the worker task returns.
+                operation.PendingCatalog = null;
                 // A download that won the race with cancellation is already on disk.
                 // A newer query can arrive while a result is queued on the UI thread.
                 post(topic, payload, "", topic == "download" ? default : token);
             }
             catch (Exception e)
             {
+                operation.PendingCatalog = null;
                 if (topic == "download" && token.IsCancellationRequested)
                     post("downloadCancelled", "{}", "");
                 else if (!token.IsCancellationRequested)
@@ -98,7 +112,7 @@ internal sealed class Client
                 }
             }
         });
-        active[key] = (cts, task);
+        active[key] = operation;
     }
 
     private async Task Process()
@@ -116,7 +130,7 @@ internal sealed class Client
                         JsonObject? Pop()
                         {
                             if (args["queued"]?.GetValue<bool>() != true) return null;
-                            var data = library.Command("nextInQueue", new());
+                            var data = library.Value.Command("nextInQueue", new());
                             post("library", data, "");
                             return JsonNode.Parse(data)?["next"]?.AsObject();
                         }
@@ -124,7 +138,7 @@ internal sealed class Client
                         if (song != null) post("playTrack", song.ToJsonString(), "");
                         break;
                     default:
-                        post("library", library.Command(topic, args), "");
+                        post("library", library.Value.Command(topic, args), "");
                         break;
                 }
             }
@@ -138,8 +152,8 @@ internal sealed class Client
         if (discord.IsValueCreated) await discord.Value.DisposeAsync();
         commands.Writer.Complete();
         await worker;
-        await Task.WhenAll(active.Values.Select(a => a.task));
-        foreach (var op in active.Values) op.cts.Dispose();
+        await Task.WhenAll(active.Values.Select(a => a.Work));
+        foreach (var op in active.Values) op.Cancellation.Dispose();
         lifetime.Dispose();
     }
 }

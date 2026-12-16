@@ -9,6 +9,7 @@ internal sealed partial class MainWindow
     private readonly AppleCollection library = new(), appleFavorites = new(), stations = new();
     private readonly Dictionary<(string Category, string Id, bool Favorites), AppleCollection> collections = [];
     private AppleCollection? loadingCollection;
+    private long? preloadExpires;
     private bool IsCloudPage => page is "Apple Music" or "Girlie favorites";
     private bool FavoritesOnly => page == "Girlie favorites" && appleView.Root;
     private bool ShowRelated => FavoritesOnly && appleView.Kind is "albums" or "artists";
@@ -26,6 +27,7 @@ internal sealed partial class MainWindow
     private void ClearCollections()
     {
         loadingCollection = null;
+        preloadExpires = null;
         ClearFavoriteFlags();
         library.Clear(); appleFavorites.Clear(); stations.Clear();
         collections.Clear();
@@ -68,17 +70,37 @@ internal sealed partial class MainWindow
         list.Begin(more);
         Run(apple.Library(list.RequestOffset, favorites, category, id));
     }
+    private void PreloadLibrary()
+    {
+        // Only warm the first Songs page in this authorized session. A
+        // foreground request can take over immediately via RequestCollection.
+        if (loadingCollection != null || library.Loaded) return;
+        preloadExpires = Environment.TickCount64 + 60_000;
+        RequestCollection(library, false, false, "songs", "");
+    }
+    private void OpenCollection(bool replay)
+    {
+        var list = Collection;
+        if (list == library && preloadExpires is long until)
+        {
+            // A long stay in Discover should not leave the first Library
+            // visit showing an old snapshot. Subsequent pages cache normally.
+            if (Environment.TickCount64 >= until) library.Clear();
+            preloadExpires = null;
+        }
+        if (!list.Loaded || (!replay && FavoritesOnly)) FetchLibrary(repaint: false);
+    }
     private void FetchLibrary(bool more = false, bool repaint = true)
     {
         if (!IsCloudPage) return;
         RequestCollection(Collection, more, FavoritesOnly, appleView.Category, appleView.Id);
         if (repaint) RefreshPage();
     }
-    private void FetchStations(bool more = false)
+    private void FetchStations(bool more = false, bool repaint = true)
     {
         if (!apple.Authorized) { Run(apple.EnsurePlayer()); return; }
         RequestCollection(stations, more, false, "stations", "");
-        if (page == "Radio") RefreshPage();
+        if (repaint && page == "Radio") RefreshPage();
     }
     private void PlayStation(JsonObject station)
     {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -206,45 +205,56 @@ internal sealed partial class MainWindow
         UseCookies = false,
         MaxConnectionsPerServer = 6
     })
-    { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
-    private readonly Dictionary<string, Task<Bitmap?>> covers = [];
-    private static async Task<Bitmap?> ReadImage(string url, int size)
     {
-        try
-        {
-            byte[] bytes = await pictures.GetByteArrayAsync(url).ConfigureAwait(false);
-            return Bitmap.DecodeToWidth(new MemoryStream(bytes), size, BitmapInterpolationMode.MediumQuality);
-        }
-        catch (Exception) { return null; }
-    }
-    private Border Cover(string url, double size, bool panorama = false)
+        DefaultRequestVersion = System.Net.HttpVersion.Version20,
+        Timeout = TimeSpan.FromSeconds(12),
+        MaxResponseContentBufferSize = 4 * 1024 * 1024
+    };
+    private readonly ArtworkCache<Bitmap> covers = new(pictures, Catalog.CacheDirectory(),
+        (bytes, width) => Bitmap.DecodeToWidth(new MemoryStream(bytes), width, BitmapInterpolationMode.MediumQuality));
+    private Border Cover(string url, double size, bool panorama = false, bool chart = false)
     {
         var box = Card(Icon("music", Math.Min(size / 2, 32), Accent), "#28252d", 0);
         box.Width = box.Height = size;
         box.CornerRadius = new(1); box.ClipToBounds = true;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
-            !uri.IsDefaultPort || uri.UserInfo.Length > 0 || !uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) return box;
+        if (url.Length == 0) return box;
         var resolution = size < 80 ? 120 : size > 500 ? 1200 : size > 180 ? 500 : 320;
-        string key = Regex.Replace(url, @"/\d+x\d+bb\.", $"/{resolution}x{resolution}bb.");
-        box.AttachedToVisualTree += async (_, _) =>
+        // A WrapPanel may attach an entire collection. Limit requests to the
+        // visible area and one nearby row so it doesn't block the next page.
+        var placeholder = box.Background;
+        bool nearby = false, loading = false;
+        box.EffectiveViewportChanged += Visible;
+        async void Visible(object? sender, EffectiveViewportChangedEventArgs args)
         {
-            if (!covers.TryGetValue(key, out var task))
+            var view = args.EffectiveViewport;
+            var bounds = new Rect(box.Bounds.Size);
+            // Retain a small margin on the way out. A long scroll must not
+            // leave every bitmap pinned by a brush after cache eviction.
+            bool visible = view.Width > 0 && view.Height > 0 && view.Intersects(bounds.Inflate(nearby ? 360 : 120));
+            if (nearby == visible) return;
+            nearby = visible;
+            if (!nearby)
             {
-                if (covers.Count >= 150) covers.Remove(covers.Keys.First());
-                covers[key] = task = ReadImage(key, resolution);
-            }
-            if (await task is { } bitmap)
-            {
-                box.Background = new ImageBrush(bitmap)
+                if (box.Background is ImageBrush)
                 {
-                    Stretch = Stretch.UniformToFill,
-                    AlignmentY = panorama ? AlignmentY.Top : AlignmentY.Center,
-                    SourceRect = panorama ? new RelativeRect(0, .08, 1, .92, RelativeUnit.Relative) : RelativeRect.Fill
-                };
-                box.Child = null;
+                    box.Background = placeholder;
+                    box.Child = Icon("music", Math.Min(size / 2, 32), Accent);
+                }
+                return;
             }
-            else if (covers.GetValueOrDefault(key) == task) covers.Remove(key);
-        };
+            if (loading || box.Background is ImageBrush) return;
+            loading = true;
+            var bitmap = await covers.Get(url, resolution, chart);
+            loading = false;
+            if (bitmap == null || closing || !nearby) return;
+            box.Background = new ImageBrush(bitmap)
+            {
+                Stretch = Stretch.UniformToFill,
+                AlignmentY = panorama ? AlignmentY.Top : AlignmentY.Center,
+                SourceRect = panorama ? new RelativeRect(0, .08, 1, .92, RelativeUnit.Relative) : RelativeRect.Fill
+            };
+            box.Child = null;
+        }
         return box;
     }
 }

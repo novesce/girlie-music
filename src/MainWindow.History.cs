@@ -38,7 +38,7 @@ internal sealed partial class MainWindow
                 future.Clear();
             }
         }
-        if ((page is "Top 50" or "Discover" || page == "Videos" && query == "") && !gettingCharts && charts.Count == 0) FetchCharts();
+        if (ShowsCharts && !gettingCharts && charts.Count == 0) FetchCharts(repaint: false);
         if (page == "Downloads") RefreshDownloads();
         if (page is "Search" or "Videos")
         {
@@ -51,8 +51,8 @@ internal sealed partial class MainWindow
         if (IsCloudPage || page == "Radio")
         {
             if (!apple.Authorized) Run(apple.EnsurePlayer());
-            else if (page == "Radio") { if (!stations.Loaded) FetchStations(); }
-            else if (!Collection.Loaded || (!replay && FavoritesOnly)) FetchLibrary(repaint: false);
+            else if (page == "Radio") { if (!stations.Loaded) FetchStations(repaint: false); }
+            else OpenCollection(replay);
         }
         Sidebar(); UpdatePivots(); RefreshPage();
         if (search.IsKeyboardFocusWithin) FocusManager?.ClearFocus();

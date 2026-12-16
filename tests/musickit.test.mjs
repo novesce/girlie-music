@@ -29,7 +29,7 @@ function fixture(origin = 'https://music.apple.com') {
     };
     const page = { location: { origin }, MusicKit: { getInstance: () => kit } };
     runInNewContext(setup, page);
-    return { api: page.girlieKit, kit, calls };
+    return { api: page.girlieKit, kit, calls, page };
 }
 
 test('only Apple Music can host the queue, never a sign-in page', () => {
@@ -522,6 +522,93 @@ test('storefront checks are cached until sign-out and never navigate to an inval
     assert.equal(lookups, 2);
     assert.equal(api.read(3, '3', false).phase, 'storeError');
     assert(!calls.includes('queue 3'));
+});
+
+test('first authorized idle read warms the store and rapid Play requests share it', async () => {
+    const { api, kit, calls } = fixture();
+    const waiting = Promise.withResolvers();
+    let checks = 0;
+    kit.api.music = path => {
+        assert.equal(path, '/v1/me/storefront');
+        ++checks;
+        return waiting.promise;
+    };
+    api.read(0, '', false);
+    assert.equal(checks, 0);
+    kit.isAuthorized = true;
+    for (let i = 0; i < 5; i++) assert.equal(api.read(0, '', false).phase, 'idle');
+    assert.equal(checks, 1);
+    api.read(1, '12', false);
+    api.read(2, '34', false);
+    assert.deepEqual(calls, []);
+    waiting.resolve({data: {data: [{id: 'us'}]}});
+    await setImmediate();
+    assert.equal(checks, 1);
+    assert.deepEqual(calls, ['queue 34', 'play']);
+});
+
+test('warmed store is compared with the current region before playing even when previews are allowed', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    api.read(0, '', false);
+    await setImmediate();
+    assert.equal(api.read(0, '', false).storefront, 'us');
+    kit.storefrontId = 'th';
+    api.read(1, '12', true);
+    await setImmediate();
+    assert.equal(api.read(1, '', false).phase, 'storefront');
+    assert.deepEqual(calls, []);
+});
+
+test('idle storefront failures are silent, with no retries until the user presses Play', async () => {
+    for (const fail of [
+        () => { throw new Error('private'); },
+        async () => ({data: {data: [{id: ['us']}]}}),
+        async () => ({data: {data: [{id: 'us'}], errors: [{}]}})
+    ]) {
+        const { api, kit, calls } = fixture();
+        kit.isAuthorized = true;
+        let checks = 0;
+        kit.api.music = () => ++checks === 1 ? fail() : {data: {data: [{id: 'us'}]}};
+        api.read(0, '', false);
+        await setImmediate();
+        for (let i = 0; i < 5; i++) assert.equal(api.read(0, '', false).storefront, '');
+        assert.equal(checks, 1);
+        assert.deepEqual(calls, []);
+        api.read(1, '12', false);
+        await setImmediate();
+        assert.equal(checks, 2);
+        assert.deepEqual(calls, ['queue 12', 'play']);
+    }
+});
+
+test('logout, detached player or a replacement instance release a blocked queue and reject late stores', async () => {
+    for (const action of ['logout', 'detach', 'replace']) {
+        const { api, kit, calls, page } = fixture();
+        const old = Promise.withResolvers();
+        kit.isAuthorized = true;
+        const lookup = kit.api.music;
+        kit.api.music = () => old.promise;
+        api.read(0, '', false);
+        api.read(1, '12', false);
+        if (action === 'logout') {
+            kit.isAuthorized = false;
+            api.read(1, '', false);
+            kit.isAuthorized = true;
+        } else if (action === 'detach') {
+            page.MusicKit.getInstance = () => null;
+            assert.equal(api.read(1, '', false), null);
+        }
+        const next = action === 'replace' ? {...kit} : kit;
+        next.api = {music: lookup};
+        page.MusicKit.getInstance = () => next;
+        api.read(2, '34', false);
+        await setImmediate();
+        assert.deepEqual(calls, ['queue 34', 'play'], action);
+        old.resolve({data: {data: [{id: 'jp'}]}});
+        await setImmediate();
+        assert.equal(api.read(2, '', false).storefront, 'us', action);
+    }
 });
 
 test('reattaching to the same document does not restart an active queue', async () => {

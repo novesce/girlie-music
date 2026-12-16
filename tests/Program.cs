@@ -12,6 +12,7 @@ PlayerOutputTests.Run();
 ThemeTests.Run();
 AppleCollectionTests.Run();
 CatalogTests.Run();
+ArtworkCacheTests.Run().GetAwaiter().GetResult();
 CatalogLinkTests.Run();
 DownloadSourcesTests.Run();
 DownloadNameTests.Run();

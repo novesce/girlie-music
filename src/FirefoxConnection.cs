@@ -47,7 +47,14 @@ internal sealed class FirefoxConnection : IAsyncDisposable
         };
         foreach (var arg in new[] { "--pdeathsig", "TERM", executable, "--no-remote", "--new-instance", "--profile", profile,
                                      "--remote-debugging-port", "0" }) info.ArgumentList.Add(arg);
-        if (!interactive) info.ArgumentList.Add("--headless");
+        if (!interactive)
+        {
+            // Audio needs a live document, but no desktop-sized render surface.
+            // Keep sign-in, browsing and video at the user's normal resolution.
+            info.ArgumentList.Add("--headless");
+            info.Environment["MOZ_HEADLESS_WIDTH"] = "640";
+            info.Environment["MOZ_HEADLESS_HEIGHT"] = "480";
+        }
         info.ArgumentList.Add("about:blank");
         SpatialOutput.TagPlayer(info);
         child = Process.Start(info) ?? throw new IOException("Couldn’t start Firefox.");
@@ -57,7 +64,9 @@ internal sealed class FirefoxConnection : IAsyncDisposable
     internal async Task Connect()
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-        while (await child.StandardError.ReadLineAsync(limit.Token) is { } line)
+        // Complete the handshake independently of the first desktop render.
+        // MusicSurface dispatches browser events and tab changes to the UI.
+        while (await child.StandardError.ReadLineAsync(limit.Token).ConfigureAwait(false) is { } line)
         {
             if (Endpoint(line) is not { } uri) continue;
             _ = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
@@ -65,9 +74,9 @@ internal sealed class FirefoxConnection : IAsyncDisposable
             {
                 UseProxy = false, AllowAutoRedirect = false, UseCookies = false
             });
-            await socket.ConnectAsync(uri, direct, limit.Token);
+            await socket.ConnectAsync(uri, direct, limit.Token).ConfigureAwait(false);
             reader = Read();
-            var session = await Call("session.new", new { capabilities = new { } });
+            var session = await Call("session.new", new { capabilities = new { } }).ConfigureAwait(false);
             if (session["capabilities"] is not JsonObject caps ||
                 (string?)caps["browserName"] != "firefox" || (int?)caps["moz:processID"] != child.Id ||
                 (bool?)caps["moz:headless"] != headless)

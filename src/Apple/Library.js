@@ -21,10 +21,9 @@
     const rows = !id ? category : artistAlbums ? 'albums' : 'songs';
     const request = {};
     globalThis.girlieLibraryRequest = request;
-    globalThis.girlieLibrary = null;
-    const publish = result => {
-        if (globalThis.girlieLibraryRequest === request) globalThis.girlieLibrary = result;
-    };
+    // Resolve just this caller's BiDi evaluation. Never leave a previous
+    // account's tracks in a page-global result for the next request to read.
+    const returnResult = result => globalThis.girlieLibraryRequest === request ? result : null;
     const signIn = { error: 'Sign in to Apple Music to load your library.' };
     const text = s => typeof s === 'string' ? s.trim().slice(0, 512) : '';
     const catalogId = id => numericId.test(String(id)) ? String(id) : '';
@@ -95,10 +94,10 @@
         }
         return '';
     }
-    (async () => {
+    return (async () => {
         try {
             const kit = globalThis.MusicKit?.getInstance();
-            if (!kit?.isAuthorized) return publish(signIn);
+            if (!kit?.isAuthorized) return returnResult(signIn);
             function checkSession() {
                 if (globalThis.girlieLibraryRequest !== request || !kit.isAuthorized ||
                     kit !== globalThis.MusicKit?.getInstance()) throw signIn;
@@ -114,7 +113,7 @@
             if (stations) {
                 const result = await liveRadio(read);
                 checkSession();
-                return publish(result);
+                return returnResult(result);
             }
             const playlistId = favorites && category === 'songs' ? await favoritePlaylist(read) : '';
             const filterFavorites = favorites && !playlistId;
@@ -176,11 +175,10 @@
             if (partial) result.warning = 'Apple did not return all favorite statuses. Some favorites may be missing.';
             else if (filterFavorites && category === 'songs')
                 result.warning = 'Favorite Songs playlist unavailable. Only favorites in your Apple library are shown.';
-            publish(result);
+            return returnResult(result);
         } catch (error) {
             const target = favorites ? 'favorite ' + rows : stations ? 'live radio' : id ? 'the ' + rows : 'the library';
-            publish(error === signIn ? signIn : { error: 'Apple Music could not load ' + target + '. Try again.' });
+            return returnResult(error === signIn ? signIn : { error: 'Apple Music could not load ' + target + '. Try again.' });
         }
     })();
-    return true;
 })

@@ -39,9 +39,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private SynchronizationContext? ui;
     private Task? poller;
     private bool active, navigating, attached, checkedSession, requestedLogin, loginWindow;
-    private bool pending, resumeAfterLogin, changedStore, fetching, startingLibrary;
+    private bool pending, resumeAfterLogin, changedStore, fetching;
     private int document, serial, librarySerial;
-    private long checkBy, loginBy, playBy, fetchBy, grace, lastRead;
+    private long checkBy, loginBy, playBy, grace, lastRead;
     private double volume = 0.7;
     private static long Now => Environment.TickCount64;
 
@@ -286,30 +286,30 @@ internal sealed class ApplePlayer : IAsyncDisposable
             return;
         }
         int request = ++librarySerial;
-        startingLibrary = true;
-        fetching = false;
+        fetching = true;
         try
         {
-            var ok = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) +
-                "," + Bool(favorites) + "," + JsonSerializer.Serialize(category) + "," + JsonSerializer.Serialize(id) + ")");
-            if (request != librarySerial) return;
-            if ((bool?)ok == true && Authorized && attached)
+            // BiDi awaits the request's own promise. Don't make the UI wait
+            // for a transport poll, or block transport on a slow collection.
+            var response = await surface.Evaluate(LibraryScript + "(" + offset.ToString(CultureInfo.InvariantCulture) +
+                "," + Bool(favorites) + "," + JsonSerializer.Serialize(category) + "," + JsonSerializer.Serialize(id) + ")")
+                .WaitAsync(TimeSpan.FromSeconds(18), lifetime.Token);
+            if (request != librarySerial || lifetime.IsCancellationRequested) return;
+            if (response is JsonObject result && Authorized && attached)
             {
-                startingLibrary = false;
-                fetching = true;
-                fetchBy = Now + 18000;
-                Wake();
+                fetching = false;
+                LibraryResult?.Invoke(result);
                 return;
             }
         }
         catch (Exception) { }
-        if (request == librarySerial) CancelLibrary();
+        if (request == librarySerial && !lifetime.IsCancellationRequested) CancelLibrary();
     }
     private void CancelLibrary()
     {
         librarySerial++;
-        if (!fetching && !startingLibrary) return;
-        fetching = startingLibrary = false;
+        if (!fetching) return;
+        fetching = false;
         LibraryResult?.Invoke(new() { ["error"] = "Couldn’t load Apple Music songs. Try again." });
     }
 
@@ -419,7 +419,6 @@ internal sealed class ApplePlayer : IAsyncDisposable
                             await Pause();
                             Issue?.Invoke("Apple Music didn’t start. Check your connection or sign in again.");
                         }
-                        if (fetching && Now >= fetchBy) CancelLibrary();
                         try { await ReadPlayer(); }
                         // Navigating or refreshing a player replaces the document and
                         // both script contexts. Wait for the next document to settle.
@@ -431,7 +430,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 var delay = !active ? Timeout.Infinite :
                     pending && Authorized && Now < playBy - 28500 ? 60 :
                     Playing && !IsStation && Duration > 0 && Duration - Position is >= 0 and < 1.2 ? 80 :
-                    Checking || pending || requestedLogin || fetching ? 300 : Playing || SigningIn ? 500 : 1500;
+                    Checking || pending || requestedLogin ? 300 : Playing || SigningIn ? 500 : 1500;
                 await wake.WaitAsync(delay, token);
             }
         }
@@ -444,8 +443,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
         bool Stale() => doc != document || selection != serial || lifetime.IsCancellationRequested;
         if (!attached)
         {
-            if ((bool?)await surface.Evaluate(Kit) != true || Stale()) return;
-            if ((bool?)await surface.Evaluate(Transport, true) != true || Stale()) return;
+            // These adapters live in independent script contexts.
+            var setup = await Task.WhenAll(surface.Evaluate(Kit), surface.Evaluate(Transport, true));
+            if (Stale() || (bool?)setup[0] != true || (bool?)setup[1] != true) return;
             attached = true;
         }
 
@@ -495,21 +495,10 @@ internal sealed class ApplePlayer : IAsyncDisposable
                 Wake();
             }
         }
-        if (fetching)
-        {
-            if (!Authorized) CancelLibrary();
-            else
-            {
-                var request = librarySerial;
-                var response = await surface.Evaluate("globalThis.girlieLibrary");
-                if (Stale()) return;
-                if (request == librarySerial && response is JsonObject result)
-                {
-                    fetching = false;
-                    LibraryResult?.Invoke(result);
-                }
-            }
-        }
+        if (fetching && !Authorized) CancelLibrary();
+        // If this read first established authorization, the pending song
+        // couldn't have been queued yet. Submit it without a timer round trip.
+        if (pending && !queue && Authorized) Wake();
 
         // Ignore unrelated audio and animation elements on the Apple page.
         if (IsVideo) media = status["video"] as JsonObject ?? new();

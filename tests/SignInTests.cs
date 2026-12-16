@@ -11,6 +11,7 @@ internal static class SignInTests
 
     public static void Run()
     {
+        ProfileDefaults();
         Check(MusicSurface.IsMusic("https://music.apple.com/us/home"), "secure music origin");
         foreach (var url in new[] {
             "http://music.apple.com/us/home", "https://music.apple.com.example.org/",
@@ -25,7 +26,28 @@ internal static class SignInTests
             Check(stream is { Length: > 0 }, "embedded " + name);
         }
         PlayerFlow().GetAwaiter().GetResult();
+        LibraryFlow().GetAwaiter().GetResult();
         VideoFlow().GetAwaiter().GetResult();
+    }
+
+    private static void ProfileDefaults()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(folder.FullName, "user.js");
+            MusicSurface.InitializeProfile(folder.FullName);
+            string defaults = File.ReadAllText(path);
+            int start = defaults.IndexOf("user_pref(\"dom.ipc.processPrelaunch.enabled\"", StringComparison.Ordinal);
+            Check(start > 0 && defaults.Contains("media.eme.enabled"), "lean defaults preserve protected media");
+            File.WriteAllText(path, defaults[..start].TrimEnd());
+            MusicSurface.InitializeProfile(folder.FullName);
+            Check(File.ReadAllText(path) == defaults, "update only an unmodified legacy player profile");
+            File.WriteAllText(path, "// custom");
+            MusicSurface.InitializeProfile(folder.FullName);
+            Check(File.ReadAllText(path) == "// custom", "preserve a custom Firefox configuration");
+        }
+        finally { folder.Delete(true); }
     }
 
     // Test only the managed orchestration here. The Node tests run the actual
@@ -42,6 +64,7 @@ internal static class SignInTests
         public double VideoPosition, VideoLevel;
         public int Starts, SignIns;
         public string LastLibrary = "";
+        public Task<JsonNode?>? NextLibrary;
         public readonly List<string> Pages = [];
         public event Action? DocumentChanged;
 
@@ -67,7 +90,14 @@ internal static class SignInTests
         {
             if (script.StartsWith("// SPDX"))
             {
-                if (script.Contains("girlieLibraryRequest")) LastLibrary = script;
+                if (script.Contains("girlieLibraryRequest"))
+                {
+                    Check(!isolated, "library uses the MusicKit context");
+                    LastLibrary = script;
+                    var reply = NextLibrary;
+                    NextLibrary = null;
+                    return reply ?? Value(new JsonObject { ["songs"] = new JsonArray(), ["more"] = false });
+                }
                 return Value(true);
             }
             if (isolated && script.StartsWith("globalThis.girlie?.read("))
@@ -153,8 +183,6 @@ internal static class SignInTests
                 Playing = false;
                 return Value(true);
             }
-            if (!isolated && script == "globalThis.girlieLibrary")
-                return Value(new JsonObject { ["songs"] = new JsonArray(), ["more"] = false });
             return Value(null);
         }
         private static Task<JsonNode?> Value(JsonNode? result) => Task.FromResult(result);
@@ -263,6 +291,55 @@ internal static class SignInTests
             "switch live stations without opening a window");
         await player.Stop();
         Check(!player.IsStation && !page.Playing && page.StationStops == 2, "radio stop");
+    }
+
+    private static async Task LibraryFlow()
+    {
+        var timeout = TimeSpan.FromSeconds(5);
+        var page = new Page { Authorized = true };
+        await using var player = new ApplePlayer(page) { Market = "us" };
+        var signedIn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var playing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.Changed += () =>
+        {
+            if (player.Authorized) signedIn.TrySetResult();
+            if (player.Playing) playing.TrySetResult();
+        };
+        var replies = new List<JsonObject>();
+        player.LibraryResult += replies.Add;
+        await player.EnsurePlayer();
+        await signedIn.Task.WaitAsync(timeout);
+
+        var delayed = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.NextLibrary = delayed.Task;
+        var old = player.Library(0);
+        await player.PlayTrack(new() { ["id"] = "123" });
+        await playing.Task.WaitAsync(timeout);
+        Check(!old.IsCompleted && replies.Count == 0, "playback starts during a pending library request");
+        await player.Library(50, true, "albums").WaitAsync(timeout);
+        delayed.SetResult(new JsonObject { ["error"] = "stale" });
+        await old.WaitAsync(timeout);
+        Check(replies.Count == 1 && replies[0]["songs"] is JsonArray, "only the latest collection is published");
+
+        page.NextLibrary = Task.FromException<JsonNode?>(new TimeoutException("private transport detail"));
+        await player.Library(0);
+        Check(replies.Count == 2 && (string?)replies[1]["error"] is { Length: > 0 } error &&
+            !error.Contains("private"), "transport timeout returns a safe error");
+        await player.Library(0);
+        Check(replies.Count == 3 && replies[2]["songs"] is JsonArray, "retry after timeout");
+
+        var cancelled = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.LibraryResult += result => cancelled.TrySetResult(result);
+        delayed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        page.NextLibrary = delayed.Task;
+        var pending = player.Library(0);
+        page.Authorized = false;
+        await player.Pause();
+        var response = await cancelled.Task.WaitAsync(timeout);
+        Check(!player.Authorized && response["error"] != null, "sign-out invalidates a pending library request");
+        delayed.SetResult(new JsonObject { ["songs"] = new JsonArray() });
+        await pending.WaitAsync(timeout);
+        Check(replies.Count == 4, "late data from a signed-out session is discarded");
     }
 
     private static async Task VideoFlow()

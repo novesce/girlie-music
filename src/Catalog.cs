@@ -15,12 +15,14 @@ internal sealed class Catalog
     private static readonly HttpClient SharedClient = CreateClient();
     private readonly HttpClient client;
     private readonly string cacheDir;
+    private readonly TimeProvider clock;
     private readonly Queue<DateTimeOffset> searches = new();
     private readonly Dictionary<string, DateTimeOffset> retryAfter = new();
+    private readonly List<(string Key, long Saved, string Payload)> recent = new(16);
 
     public Catalog() : this(SharedClient, CacheDirectory()) { }
 
-    private static string CacheDirectory()
+    internal static string CacheDirectory()
     {
         string? root = Environment.GetEnvironmentVariable("XDG_CACHE_HOME");
         if (string.IsNullOrEmpty(root) || !Path.IsPathFullyQualified(root))
@@ -28,10 +30,11 @@ internal sealed class Catalog
         return Path.Combine(root, "girlie-music");
     }
 
-    internal Catalog(HttpClient client, string cacheDir)
+    internal Catalog(HttpClient client, string cacheDir, TimeProvider? clock = null)
     {
         this.client = client;
         this.cacheDir = cacheDir;
+        this.clock = clock ?? TimeProvider.System;
     }
 
     private static HttpClient CreateClient()
@@ -52,7 +55,7 @@ internal sealed class Catalog
         return http;
     }
 
-    public async Task<string> Fetch(JsonObject args, CancellationToken token)
+    public async Task<string> Fetch(JsonObject args, CancellationToken token, Action<string>? showSaved = null)
     {
         token.ThrowIfCancellationRequested();
         string market = Field(args, "market");
@@ -67,19 +70,32 @@ internal sealed class Catalog
         var url = new Uri(search
             ? $"https://itunes.apple.com/search?media=music&entity={entity}&country={market}&limit=50&term={Uri.EscapeDataString(query)}"
             : $"https://rss.marketingtools.apple.com/api/v2/{market}/music/most-played/50/songs.json");
+        bool refresh = args["refresh"] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
+        if (search && !refresh && FindSearch(url.AbsoluteUri) is { } hit) return hit;
         string file = Path.Combine(cacheDir, $"top-{market}.json");
         JsonArray? cached = null;
+        bool shown = false;
         if (!search)
         {
             var (tracks, fresh) = await ReadCache(file, token);
-            bool refresh = args["refresh"] is JsonValue flag && flag.TryGetValue<bool>(out var value) && value;
-            if (tracks != null && fresh && !refresh)
-                return new JsonObject { ["tracks"] = tracks, ["cached"] = true }.ToJsonString();
+            token.ThrowIfCancellationRequested();
+            if (tracks != null && !refresh)
+            {
+                if (fresh) return JsonSerializer.Serialize(new { tracks, cached = true });
+                // Let Discover paint while the existing network request runs.
+                // Retain the parsed tracks for comparison and offline fallback.
+                if (showSaved != null)
+                {
+                    showSaved(JsonSerializer.Serialize(new { tracks, cached = true, refreshing = true }));
+                    shown = true;
+                }
+            }
             cached = tracks;
         }
 
         try
         {
+            token.ThrowIfCancellationRequested();
             CheckLimit(url, search);
             using var response = await client.GetAsync(url, token);
             if (response.StatusCode == HttpStatusCode.TooManyRequests ||
@@ -96,19 +112,51 @@ internal sealed class Catalog
             byte[] body = await response.Content.ReadAsByteArrayAsync(token);
             var tracks = Parse(body, search, videos);
             token.ThrowIfCancellationRequested();
-            if (!search) await SaveCache(file, body, token);
-            return new JsonObject { ["tracks"] = tracks }.ToJsonString();
+            if (!search)
+            {
+                await SaveCache(file, body, token);
+                if (shown && JsonNode.DeepEquals(tracks, cached))
+                    return JsonSerializer.Serialize(new { tracks, unchanged = true });
+            }
+            string payload = JsonSerializer.Serialize(new { tracks });
+            if (search) RememberSearch(url.AbsoluteUri, payload);
+            return payload;
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidDataException)
         {
             token.ThrowIfCancellationRequested();
             if (cached != null)
-                return new JsonObject { ["tracks"] = cached, ["stale"] = true }.ToJsonString();
+                return JsonSerializer.Serialize(new { tracks = cached, stale = true, unchanged = shown });
             if (e is OperationCanceledException)
                 throw new TimeoutException("Apple catalog timed out. Please try again.", e);
             if (e is HttpRequestException { StatusCode: null })
                 throw new HttpRequestException("Could not reach Apple. Check your connection and try again.", e);
             throw;
+        }
+    }
+
+    // Back/forward and switching between songs and videos frequently revisit
+    // a query. Match the exact request, including storefront and media type.
+    // Reuse successful responses from the last two minutes in memory only.
+    private string? FindSearch(string key)
+    {
+        lock (recent)
+        {
+            foreach (var result in recent)
+                if (result.Key == key && clock.GetElapsedTime(result.Saved) < TimeSpan.FromMinutes(2))
+                    return result.Payload;
+            return null;
+        }
+    }
+
+    private void RememberSearch(string key, string payload)
+    {
+        lock (recent)
+        {
+            recent.RemoveAll(item => item.Key == key || clock.GetElapsedTime(item.Saved) >= TimeSpan.FromMinutes(2));
+            if (payload.Length > 128 * 1024) return;
+            if (recent.Count >= 16) recent.RemoveAt(0);
+            recent.Add((key, clock.GetTimestamp(), payload));
         }
     }
 

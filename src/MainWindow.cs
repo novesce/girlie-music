@@ -127,6 +127,14 @@ internal sealed partial class MainWindow : Window
         AddHandler(KeyDownEvent, HandleKey, RoutingStrategies.Tunnel);
         Opened += (_, _) =>
         {
+            // Start the independent catalog and Firefox work while Avalonia
+            // builds the first view. Opening Downloads stays entirely local.
+            if (!offlineStart)
+            {
+                FetchCharts(repaint: false);
+                if (signIn) SignIn();
+                else if (favoritesStart || Flag(prefs, "restoreApple")) Run(apple.EnsurePlayer());
+            }
             InitializeTray();
             Repaint();
             Send("library"); RefreshDownloads();
@@ -134,10 +142,6 @@ internal sealed partial class MainWindow : Window
             pulse.Start();
             if (TextOf(prefs, "impulse") is { Length: > 0 } ir) SelectImpulse(ir);
             if (showAndroid) ReadOffline();
-            if (offlineStart) return;
-            FetchCharts();
-            if (signIn) SignIn();
-            else if (favoritesStart || Flag(prefs, "restoreApple")) Run(apple.EnsurePlayer());
         };
         Closing += Shutdown;
     }
@@ -202,10 +206,13 @@ internal sealed partial class MainWindow : Window
         switch (topic)
         {
             case "charts":
-                gettingCharts = false; chartError = error;
-                if (error == "") charts = Items(data["tracks"]);
+                gettingCharts = Flag(data, "refreshing"); chartError = error;
                 if (Flag(data, "stale")) Toast("Offline · showing saved charts");
-                if (page is "Discover" or "Top 50" || page == "Videos" && query == "") RefreshPage();
+                // Keep the cached view, scroll position and artwork when
+                // the background refresh confirms the same chart.
+                if (Flag(data, "unchanged") && charts.Count > 0) return;
+                if (error == "") charts = Items(data["tracks"]);
+                if (ShowsCharts) RefreshPage();
                 return;
             case "search":
                 if (page is not ("Search" or "Videos") || query == "") return;
@@ -224,11 +231,12 @@ internal sealed partial class MainWindow : Window
             SelectTrack(data);
         }
     }
-    private void FetchCharts(bool refresh = false)
+    private bool ShowsCharts => page is "Discover" or "Top 50" || page == "Videos" && query == "";
+    private void FetchCharts(bool refresh = false, bool repaint = true)
     {
         chartError = ""; gettingCharts = true;
         Send("charts", new { market = Market, refresh });
-        if (page is "Discover" or "Top 50" || page == "Videos" && query == "") RefreshPage();
+        if (repaint && ShowsCharts && charts.Count == 0) RefreshPage();
     }
     private void Search(string text)
     {
@@ -312,9 +320,15 @@ internal sealed partial class MainWindow : Window
             if (authorized)
             {
                 if (login) { login = false; Activate(); }
-                prefs["restoreApple"] = true; Settings.Write(prefs);
-                if (IsCloudPage) FetchLibrary();
-                if (page == "Radio") FetchStations();
+                if (!Flag(prefs, "restoreApple"))
+                {
+                    prefs["restoreApple"] = true;
+                    Settings.Write(prefs);
+                }
+                // AccountUI repaints the visible collection below.
+                if (IsCloudPage) FetchLibrary(repaint: false);
+                else if (page == "Radio") FetchStations(repaint: false);
+                else if (page == "Discover" && !apple.Loading && !apple.Playing) PreloadLibrary();
             }
             else
             {
@@ -331,7 +345,10 @@ internal sealed partial class MainWindow : Window
         string state = $"{authorized}/{apple.SigningIn}/{apple.Checking}/{apple.SessionError}/{login}";
         if (accountState == state) return;
         accountState = state;
-        if (account != null) UpdateAccount();
+        // Opening the player may publish Checking synchronously. Toolbar
+        // and Repaint will use that state on the first layout.
+        if (account == null) return;
+        UpdateAccount();
         if (IsCloudPage || page == "Radio") RefreshPage();
     }
 

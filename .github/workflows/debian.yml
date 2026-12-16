@@ -1,0 +1,79 @@
+name: Build Girlie Music Debian packages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  revisions:
+    runs-on: ubuntu-latest
+    outputs:
+      commits: ${{ steps.list.outputs.commits }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Include each new main revision in a multi-commit push
+        id: list
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          revisions=(-1 "$GITHUB_SHA")
+          if [[ "$BEFORE" =~ ^[0-9a-f]{40}$ ]] && git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA"; then
+            revisions=("$BEFORE..$GITHUB_SHA")
+          fi
+          commits=$(git rev-list --first-parent --reverse "${revisions[@]}" | jq -Rc -s 'split("\n") | map(select(length > 0))')
+          echo "commits=$commits" >> "$GITHUB_OUTPUT"
+
+  deb:
+    needs: revisions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        sha: ${{ fromJSON(needs.revisions.outputs.commits) }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ matrix.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: novesce/avernella-packaging
+          ref: 4c72df871ab2a91f37b25129bdb105323e25cffd
+          path: packaging
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and verify the exact revision with Avernella
+        env:
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+          test "$(git -C source rev-parse HEAD)" = "$SHA"
+          version="0.1+git$(git -C source rev-list --count HEAD).${SHA:0:7}"
+          packaging/girlie/deb source "$version" out
+          cd out
+          deb="girlie-music_${version}_amd64.deb"
+          test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          dpkg-deb --fsys-tarfile "$deb" | tar -xOf - ./usr/share/doc/girlie-music/source-commit | grep -Fx "$SHA"
+          sha256sum "$deb" > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: girlie-music-${{ matrix.sha }}
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
