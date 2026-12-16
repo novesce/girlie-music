@@ -7,7 +7,7 @@ Listen to your library, tune in to [live radio](#live-radio), watch music
 videos and sync song favorites. Songs and radio play in the background
 while you use the desktop app.
 
-[Install on Arch or CachyOS](#install-on-arch-linux-or-cachyos) · [Sign in](#play-apple-music) · [Keyboard shortcuts](#controls-and-preferences) · [Verification](VERIFICATION.md)
+[Binary packages](#binary-packages) · [Build on Arch or CachyOS](#install-on-arch-linux-or-cachyos) · [Sign in](#play-apple-music) · [Keyboard shortcuts](#controls-and-preferences) · [Verification](VERIFICATION.md)
 
 | What you want to do | Where to start |
 | --- | --- |
@@ -23,6 +23,38 @@ Normal Apple Music playback uses a dedicated Firefox player with the Gecko engin
 songs require a subscription. Girlie uses libmpv for your own files,
 which work without an Apple Account. Girlie saves unprotected files you
 supply. Apple Music manages its own subscription downloads on Android.
+
+## Binary packages
+
+On **Arch Linux or CachyOS** (x86-64), install
+[girlie-music-bin](https://aur.archlinux.org/packages/girlie-music-bin) from the AUR.
+
+```sh
+yay -S girlie-music-bin
+```
+
+On **Debian 13 or Ubuntu 24.04 and newer** (amd64), download the
+`girlie-music_*_amd64.deb` from the newest
+[Girlie Music release in Avernella Packaging](https://github.com/novesce/avernella-packaging/releases?q=girlie-music).
+In the directory containing that one download, run
+
+```sh
+sudo apt install ./girlie-music_*_amd64.deb
+```
+
+Both packages include the .NET runtime and install `/usr/bin/girlie-music`.
+For Apple Music, use a native Firefox installation with protected media enabled.
+If Firefox is installed elsewhere, set `GIRLIE_FIREFOX` to its absolute executable
+path. A sandboxed browser may be unable to open Girlie's dedicated profile.
+
+If you previously used `./install.sh`, your per-user launcher and menu entry
+may still take precedence. Run `/usr/bin/girlie-music` to try the packaged
+version. Both installations use the same preferences and library.
+
+The [packaging workflow](https://github.com/novesce/avernella-packaging/actions/workflows/girlie-music.yml)
+checks `main` for updates. The AUR recipe verifies the published Debian package's
+SHA-256 and repackages it for pacman. The source build below remains available
+for development and the optional Android runtime probe.
 
 ## Install on Arch Linux or CachyOS
 
