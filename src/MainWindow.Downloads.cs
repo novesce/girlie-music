@@ -126,7 +126,9 @@ internal sealed partial class MainWindow
             var source = TextOf(current, "id") == id && lossless != null ? lossless.Source : SourceFor(song);
             if (string.IsNullOrEmpty(source))
             {
-                Toast("No downloadable copy found. Set up sources in Downloads.");
+                if (sourceCts != null) Toast("Still checking your music sources. Try again in a moment.");
+                else if (AndroidPlayer.Available && FavoriteSongs.Eligible(song)) OpenAndroid(song, download: true);
+                else Toast("No downloadable copy found. Set up sources in Downloads.");
                 return;
             }
             StartDownload(source, song);
@@ -343,6 +345,7 @@ internal sealed partial class MainWindow
         var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 5 };
         var section = Line("Auto,*,Auto", DisplayText("saved tracks", 26), count, filter);
         var head = Col(20, heading, DownloadForm(filter.Clear), Col(10, section, new Border { Height = 1, Background = Ink("#19ffffff") }));
+        if (AndroidPlayer.Available) head.Children.Insert(1, AndroidDownloads());
         var content = new Grid { Children = { tracks, empty } };
         Grid.SetRow(content, 1);
         panel.Children.Add(head);

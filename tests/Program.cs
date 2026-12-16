@@ -1,4 +1,7 @@
 using GirlieMusic;
+AndroidRuntimeFilesTests.Run();
+AndroidPackageTests.Run();
+AndroidPlayerTests.Run();
 LibraryTests.Run();
 FavoriteSongsTests.Run();
 ImpulseResponseTests.Run();

@@ -11,7 +11,15 @@ namespace GirlieMusic;
 internal static class Program
 {
     [STAThread]
-    public static int Main(string[] args) => AppBuilder.Configure<MusicApp>()
+    public static int Main(string[] args)
+    {
+        if (args is ["--android-probe-worker"]) return AndroidRuntimeProbe.Worker();
+        if (args.Length > 0 && args[0] is "--android" or "--install-apkm" or "--install-android-runtime" or "--check-android-runtime")
+            return AndroidPlayer.Command(args).GetAwaiter().GetResult();
+        return RunDesktop(args);
+    }
+
+    private static int RunDesktop(string[] args) => AppBuilder.Configure<MusicApp>()
         .UsePlatformDetect()
         .With(new FontManagerOptions
         {

@@ -144,6 +144,7 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        androidLifetime.Cancel();
         switching?.Cancel();
         DisposeTray();
         pulse.Stop(); fade.Stop(); sourceCts?.Cancel(); Hide();

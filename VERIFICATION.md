@@ -53,6 +53,41 @@ Apple player adapters with simulated page and MusicKit responses.
   compare decoded PCM hashes for 16-bit WAV and 24-bit ALAC, check AAC
   conversion and verify that an existing FLAC stays byte-identical.
 
+## Android integration
+
+The managed suite uses temporary files and simulated tool output for
+the APKM checks. It covers the signing certificate pair, app ID, ABI,
+split versions, missing or duplicate entries, cancellation and cleanup.
+Tests reject untrusted song IDs, phone serials, unrelated emulator names
+and paths, and playback commands when another app has a media session.
+The tests never install an APK or use an Apple Account.
+
+For a live smoke test, follow the [Android setup](README.md#apple-music-for-android).
+With an empty Android 15 x86-64 profile and KVM, the installer verified
+and installed the base, x86-64 and xhdpi APKs from Apple Music 7.1.0-beta
+(1629). Android reported successful launches for the app and a catalog
+song link while another emulator was connected. The original profile
+was left alone. On the basic Android 15 image, an account sign-in attempt
+returned to the app without completing authentication. On the Google
+Play Android 15 image (revision 9), the installed desktop launcher
+created a separate profile, installed the same three splits and opened
+Apple Music. Its sign-in form loaded from Settings. Both images shipped
+WebView 124.0.6367.219. These checks do not establish lossless streaming
+or offline playback with a subscription.
+
+An accepted link does not prove playback. To test a subscription, check
+that the Android library shows your music, play a song past 90 seconds
+and check its quality indicator in Apple Music. Try the Android controls
+on Girlie’s Downloads page. Download a song, disconnect the virtual
+device from the network and play it from **Library → Downloaded**.
+Re-enable networking afterwards.
+
+The optional native loader tests exercise pinned sources, SHA-256
+validation, cancellation, concurrent installs and rejection of symlinks
+and unexpected files. On the test PC, the isolated loader opened
+`libCoreFP.so`, `libstoreservicescore.so` and `libandroidappmusic.so`.
+This only tests library loading. No account or media enters that worker.
+
 ## Girlie favorites
 
 Offline tests cover merging local and Apple songs by catalog ID, preserving

@@ -15,12 +15,13 @@ while you use the desktop app.
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
 | Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
+| Test Apple Music for Android on Linux | [Open a song in the Android app](#apple-music-for-android) in a separate emulator window. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
-Apple Music uses a dedicated Firefox player with the Gecko engine. Full
+Normal Apple Music playback uses a dedicated Firefox player with the Gecko engine. Full
 songs require a subscription. Girlie uses libmpv for your own files,
-which work without an Apple Account. Offline downloads use unprotected
-files you supply. Apple Music subscription streams stay in Apple’s player.
+which work without an Apple Account. Girlie saves unprotected files you
+supply. Apple Music manages its own subscription downloads on Android.
 
 ## Install on Arch Linux or CachyOS
 
@@ -179,6 +180,75 @@ controls only its own top-level Apple Music tab and closes that Firefox
 process when you quit. It never attaches to a sign-in frame. Firefox,
 Apple credentials, protected audio and decryption modules are not bundled.
 
+## Apple Music for Android
+
+This experimental integration opens the **Apple Music Android app** in
+a separate window on this computer. Girlie can send a catalog song link
+and playback controls. The Android app handles its own account, quality
+settings and downloads. Apple may decline sign-in or protected playback
+on an emulator. The normal Firefox player works independently.
+
+**Known sign-in issue** — On the basic Android 15 image, the tested
+7.1.0 beta returned to the app without signing in after the account
+form was submitted. If that happens, use Girlie’s normal **Sign in**
+button for streaming. The separate loader test cannot fix sign-in.
+
+### Set up the test device
+
+Use an x86-64 Linux PC with access to `/dev/kvm`, X11 or XWayland, and
+an Apple Music APKM that includes x86-64 and xhdpi splits. Get the
+[Android SDK command-line tools](https://developer.android.com/tools/sdkmanager)
+from Google and review the [SDK terms](https://developer.android.com/studio/terms)
+for development and testing. With `sdkmanager` on your PATH, run the
+following commands and review any license prompts.
+
+```bash
+sudo pacman -S --needed android-tools jre-openjdk
+sdk="${XDG_DATA_HOME:-$HOME/.local/share}/girlie-music/android-player/sdk"
+mkdir -p "$sdk"
+sdkmanager --sdk_root="$sdk" "platform-tools" "emulator" "build-tools;35.0.1" \
+  "system-images;android-35;google_apis_playstore;x86_64"
+```
+
+To reuse another SDK, set `GIRLIE_ANDROID_SDK` to its absolute path
+before starting Girlie. Restart after installing the SDK. Open
+**Preferences → Android player → Install APKM** and select the archive.
+Girlie verifies the package, version and signing certificates on all
+three APKs before installing them together. The first boot can take a
+few minutes. The emulator uses a 16 GiB virtual data disk that grows
+as you add music. It has no camera or microphone input.
+
+Girlie checks the emulator name and profile path and ignores connected
+phones. The Google Play image takes priority over the basic Android 15
+image if both are present. They have separate profiles, so changing
+images does not carry over account data or downloads.
+
+### Open a song and choose its quality
+
+1. Open **Downloads → Open app**. In Apple Music, open **⋮ → Settings →
+   Sign In**. Use Apple’s form for your account and verification code.
+   Confirm that **Library** shows your music. If Settings still shows
+   **Sign In**, the session did not complete.
+2. In Girlie, choose **… → Open in Apple Music for Android** on a
+   catalog song. The Android controls on **Downloads** send previous,
+   play/pause and next when Apple Music is the only media session.
+3. In Android, choose **Settings → Audio Quality → Lossless Audio** and
+   select the [streaming and download quality](https://support.apple.com/en-us/118295).
+   The app’s setting cannot guarantee bit-perfect output through the
+   emulator, Linux audio system or headphones.
+4. In Apple Music, [add a song to your library and choose Download](https://support.apple.com/en-us/118288).
+   Listen under **Library → Downloaded** in Android. Subscription tracks
+   stay in the virtual device and cannot be exported as FLAC by Girlie.
+
+The same actions are available from the terminal. Replace the sample
+path and song ID with yours.
+
+```bash
+girlie-music --install-apkm /path/to/apple-music.apkm
+girlie-music --android
+girlie-music --android 123456789
+```
+
 ## Spatial effects
 
 Press **Ctrl+,** and open **Spatial effects**. Choose **Import WAV** to
@@ -218,9 +288,9 @@ or fails the format check, Girlie uses the regular Apple player. Use
 Girlie checks the audio codec with ffprobe and displays the source format,
 bit depth and sample rate when known. **Ctrl+I** also shows buffer status.
 These describe the file. They cannot establish how it was mastered or what
-reaches a Bluetooth device. The Apple subscription player determines its
-own stream quality. Girlie cannot request subscription ALAC, export
-protected audio or obtain Apple offline licenses.
+reaches a Bluetooth device. Apple controls stream quality in the Firefox
+player. Subscription quality settings and downloads are handled separately
+in [Apple Music for Android](#apple-music-for-android).
 
 The C# player buffers up to 1 GiB in a private temporary file. Some M4A
 files need the entire file before playback can begin. If the server omits
@@ -236,8 +306,8 @@ player and catalog. Click **Choose file** to import an unprotected
 recording or paste a direct HTTPS audio link and click **Save FLAC**.
 Click a saved song to play or pause it.
 
-**Use unprotected music you have permission to save.** The download
-button needs a separate audio source. It cannot export Apple Music
+**Use unprotected music you have permission to save.** Saving a FLAC
+file needs a separate audio source. Girlie cannot export Apple Music
 subscription streams, song pages or previews from your account.
 Downloads use a separate connection without browser cookies.
 
@@ -251,8 +321,10 @@ Choose one of four filename patterns under **Preferences → Lossless &
 offline**. The default is `{artist} - {title}`. Changes apply to future
 song saves. Missing fields fall back to artist and title or just title.
 
-Arrows in your accent color indicate matches. A gray arrow means Girlie found no copy.
-Clicking it explains where to set up sources without prompting for a URL.
+An accented arrow indicates a match. A gray arrow means Girlie found
+no copy. If the Android tools are set up, clicking it opens the catalog
+song in Apple Music for Android so you can choose **Download** there.
+Otherwise Girlie explains how to set up sources.
 
 By default Girlie looks in your system Music directory when it is a
 dedicated folder. For a local collection, use any of these naming patterns.
@@ -388,6 +460,8 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | Preferences, profiles and selected source paths | `~/.config/girlie-music/preferences.json` |
 | Local playlists, device favorites, queue and history | `~/.local/share/girlie-music/library.json` |
 | Dedicated Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
+| Optional Android SDK, virtual devices and Android downloads | `~/.local/share/girlie-music/android-player/` |
+| Optional native loader test files | `~/.local/share/girlie-music/android-runtime/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
 | Installed builds | `~/.local/lib/girlie-music/releases/` |
@@ -408,6 +482,25 @@ tracks through a silent output. The final command requires Node.js and
 tests the Apple player adapters against simulated responses. These tests
 do not verify live account access or subscription playback. See
 [verification](VERIFICATION.md) for more detail.
+
+### Optional native loader test
+
+The C# port of the library-loading part of
+[Kapple’s compatibility layer](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/drm/drm_hybris.c)
+is a developer diagnostic. Neither player needs it. It has no sign-in,
+streaming, license or download implementation for Apple Music.
+
+On Linux x86-64 with `gcc`, `bubblewrap` and `util-linux`,
+`girlie-music --install-android-runtime` explicitly fetches 22 Android
+libraries and two host components from the third-party sources in the
+[checksum list](third_party/Kapple-Music/fairplay-libs.lock). SHA-256
+checks establish a match to that list. Apple provenance remains unverified.
+The test loads them in a separate sandbox without network access,
+account profiles or media. Run `girlie-music --check-android-runtime`
+to repeat the checks offline. No Apple libraries or APKs are included
+in the repository.
+
+### Credits and licensing
 
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
 The [Google Sans font](assets/fonts/GoogleSans.ttf) is distributed separately

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using GirlieMusic;
+
+internal static class AndroidPlayerTests
+{
+    public static void Run()
+    {
+        static void Check(bool ok, string message)
+        {
+            if (!ok) throw new Exception("Android player check failed: " + message);
+        }
+
+        Check(AndroidPlayer.SongUrl("123", "th") == "https://music.apple.com/th/song/123", "country and ID");
+        Check(AndroidPlayer.SongUrl("345", "th/invalid") == "https://music.apple.com/song/345", "ignore invalid region");
+        foreach (var value in new[] { "", "0", "034", "123\n", "ra.123", "x&y", "１２", new string('1', 21) })
+        {
+            try { AndroidPlayer.SongUrl(value, "us"); throw new Exception("Accepted an invalid catalog ID."); }
+            catch (ArgumentException) { }
+        }
+
+        var devices = "List of devices attached\nemulator-5554\tdevice\r\nemulator-5556\toffline\n" +
+            "emulator-5558\tunauthorized\nphone\tdevice\n192.0.2.1:2222\tdevice\nemulator-5554;id\tdevice\n";
+        Check(AndroidPlayer.Emulators(devices).SequenceEqual(["emulator-5554"]), "target online local emulators only");
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
+            Environment.SpecialFolderOption.DoNotVerify);
+        string name = AndroidPlayer.Profile + "\r\nOK\r\n";
+        string path = Path.Combine(home, "girlie-music", "android-player", "avd", AndroidPlayer.Profile + ".avd") + "\r\nOK\r\n";
+        Check(AndroidPlayer.IsProfile(name, path), "dedicated AVD");
+        Check(!AndroidPlayer.IsProfile("Other\nOK", path) && !AndroidPlayer.IsProfile(name, "/other\nOK") &&
+            !AndroidPlayer.IsProfile(name, path + "KO"), "name and path must both match");
+        const string session = "Sessions:\n  tag=androidx.media3.session.id.com.apple.android.music, package=com.apple.android.music\n";
+        Check(AndroidPlayer.MusicOnly(session), "single Apple Music session");
+        Check(!AndroidPlayer.MusicOnly(session + "tag=game, package=com.example.game") &&
+            !AndroidPlayer.MusicOnly("Sessions:\n") && !AndroidPlayer.MusicOnly(session.Trim() + ".other"),
+            "never control another session");
+    }
+}

@@ -22,7 +22,7 @@ internal sealed partial class MainWindow
             Btn("Restore defaults", () => ConfirmPreference("Restore default preferences?",
                 "This resets appearance, playback, privacy and shortcuts. Your saved profiles and music will stay on this computer.",
                 "Reset all", ResetSettings), "reload"));
-        var general = Col(16, AppearanceSection(), PlaybackSection(), LosslessSection(), DiscordSection());
+        var general = Col(16, AppearanceSection(), PlaybackSection(), AndroidSection(), LosslessSection(), DiscordSection());
         var shortcuts = Col(16, SpatialSection(), ShortcutSection());
         var columns = new Grid { RowSpacing = 16, ColumnSpacing = 16, Children = { general, shortcuts } };
         void LayoutColumns(bool split)
