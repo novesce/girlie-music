@@ -323,10 +323,11 @@ test('collection selectors reject invalid categories, IDs, and unsupported filte
     assert.equal(calls, 0);
 });
 
-test('live stations use the storefront lineup and expose only trusted public station links', async () => {
+test('live stations use the subscription region even when browsing another country’s charts', async () => {
     const calls = [];
-    const { load, page } = fixture(async (path, params) => {
+    const { load, page, kit } = fixture(async (path, params) => {
         calls.push([path, { ...params }]);
+        if (path === '/v1/me/storefront') return result([{ id: 'th' }]);
         const station = { id: 'ra.123', type: 'stations', attributes: {
             name: ' Station ', stationProviderName: 'Provider', isLive: true,
             url: origin + '/th/station/name/ra.123?private=secret',
@@ -338,9 +339,11 @@ test('live stations use the storefront lineup and expose only trusted public sta
             { ...station, id: 'ra.456', attributes: { name: 'Next', url: 'https://bad.example/th/station/ra.456' } }
         ]);
     });
+    kit.storefrontId = 'us';
     assert.equal(load(0, false, 'stations'), true);
     await setImmediate();
-    assert.deepEqual(calls, [['/v1/catalog/th/stations', { 'filter[featured]': 'apple-music-live-radio' }]]);
+    assert.deepEqual(calls, [['/v1/me/storefront', {}],
+        ['/v1/catalog/th/stations', { 'filter[featured]': 'apple-music-live-radio' }]]);
     assert.deepEqual(value(page), { more: false, songs: [
         { id: 'ra.123', title: 'Station', artist: 'Provider', url: origin + '/th/station/name/ra.123',
             artwork: 'https://is3.mzstatic.com/art/320.jpg' },

@@ -22,6 +22,12 @@
         }
         return storefront === m.storefrontId;
     }
+    // A live stream can restart its media element after pause(). End that
+    // stream instead. The desktop keeps the station ID for the next Play.
+    let live = false;
+    function interrupt(m) {
+        return live && typeof m.stop === 'function' ? m.stop() : m.pause();
+    }
     // Serialize queue changes. A newer selection supersedes any outstanding
     // request before it can start playing the wrong song.
     async function pump() {
@@ -48,8 +54,9 @@
                         phase = 'loading';
                     }
                     if (serial !== last) continue;
-                    if (m.isPlaying) await m.pause();
+                    if (m.isPlaying) await interrupt(m);
                     if (serial !== last) continue;
+                    live = !!queue.station;
                     await m.setQueue(queue);
                     if (serial !== last) continue;
                     if (!previews && !m.isAuthorized) {
@@ -60,7 +67,7 @@
                     if (queue.musicVideos && videoLevel !== null) m.volume = videoLevel;
                     await m.play();
                     if (serial === last) phase = 'started';
-                    else await m.pause();
+                    else await interrupt(m);
                 } catch {
                     if (serial === last)
                         phase = !m?.isAuthorized && !previews ? 'guest' :
@@ -154,6 +161,14 @@
             } else if (ended) status.video = {playing: false, ended: true};
             ended = blocked = false;
             return status;
+        },
+        async stopStation() {
+            const m = instance();
+            if (!live || !m) return false;
+            try {
+                await interrupt(m);
+                return true;
+            } catch { return false; }
         },
         videoControl(action, value) {
             const m = instance();

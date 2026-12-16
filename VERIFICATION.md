@@ -26,8 +26,9 @@ Apple player adapters with simulated page and MusicKit responses.
   region, rejecting non-player origins, reconnecting after the player
   closes and handling previews. Library tests cover album and playlist
   links, tracks without catalog matches, favorite filters, pagination,
-  stale requests and sign-out. Radio tests exercise station selection,
-  cancellation, switching back to songs and ignoring track boundaries.
+  stale requests and sign-out. Radio tests cover the subscription region,
+  canceling a delayed start, pausing and rejoining a station, switching
+  stations, switching back to songs and ignoring track boundaries.
 - **Videos** checks catalog types, shared links, switching storefronts,
   sign-in, selecting the video rather than animated cover art, controls,
   one end event per video and returning to windowless audio.
@@ -111,11 +112,18 @@ process and no subscription audio.
 
 With an authorized session, the release player fetched the Favorite Songs
 playlist, resolved an album from a favorite song, browsed library artists,
-albums and playlists, and loaded live radio stations. A muted Apple Music 1
-test reached the playing state with no preview or fixed duration, then
-paused. These checks did not modify favorites. Separate desktop fixtures
+albums and playlists, and loaded live radio stations. These checks did
+not modify favorites. Separate desktop fixtures
 exercised the album grid, track list and back navigation without copying
 account data into the repository.
+
+A separate signed-in Firefox test loaded seven regional stations. With
+previews disabled, Girlie played Apple Music 1, paused, rejoined the
+broadcast and switched to a second live station. An isolated PipeWire
+output showed audio during playback and zero connected streams after
+each pause. Checking the output caught a case where pausing the media
+element briefly changed the controls while the broadcast kept playing.
+Girlie now stops the live stream through MusicKit when you pause radio.
 
 At 980 × 698 and 1440 × 804, check the expanded and collapsed navigation,
 search, Discover, Radio, Downloads and the mini player. An isolated font

@@ -36,6 +36,7 @@ internal static class SignInTests
         public bool Interactive { get; private set; }
         public readonly List<bool> Modes = [];
         public bool Authorized, Dialog, Playing, Visible;
+        public int StationStops;
         public bool VideoLoaded, VideoPlaying;
         public double VideoPosition, VideoLevel;
         public int Starts, SignIns;
@@ -101,7 +102,7 @@ internal static class SignInTests
                         }
                     }
                 }
-                if (args.Count == 4 && (string?)args[3] == "ra.123")
+                if (args.Count == 4 && (string?)args[3] is "ra.123" or "ra.456")
                 {
                     phase = "started";
                     Playing = true;
@@ -137,6 +138,12 @@ internal static class SignInTests
                     case "seek": VideoPosition = (double)args[1]!; break;
                     default: return Value(false);
                 }
+                return Value(true);
+            }
+            if (!isolated && script == "globalThis.girlieKit?.stopStation()")
+            {
+                StationStops++;
+                Playing = false;
                 return Value(true);
             }
             if (isolated && script.StartsWith("globalThis.girlie?.control('pause'"))
@@ -225,9 +232,20 @@ internal static class SignInTests
         Check(!page.Interactive && player.Duration == 0 && player.Track["id"] == null &&
             (string?)player.Track["title"] == "Station", "radio remains live across a song update");
         await player.Pause();
-        Check(!player.Playing && player.IsStation, "radio pause");
+        Check(!player.Playing && player.IsStation && !page.Playing && page.StationStops == 1,
+            "radio pause stops the live stream and keeps the station selected");
+        live = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await player.Toggle();
+        await live.Task.WaitAsync(timeout);
+        Check((string?)player.Track["stationId"] == "ra.123" && player.Duration == 0,
+            "resuming retunes the same station");
+        live = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await player.PlayStation(new() { ["id"] = "ra.456", ["title"] = "Another station" });
+        await live.Task.WaitAsync(timeout);
+        Check((string?)player.Track["stationId"] == "ra.456" && !page.Interactive,
+            "switch live stations without opening a window");
         await player.Stop();
-        Check(!player.IsStation, "radio stop");
+        Check(!player.IsStation && !page.Playing && page.StationStops == 2, "radio stop");
     }
 
     private static async Task VideoFlow()

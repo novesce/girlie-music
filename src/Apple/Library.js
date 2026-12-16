@@ -45,7 +45,10 @@
         return '';
     }
     // Apple returns its entire regional live lineup in one non-paginated response.
-    async function liveRadio(read, country) {
+    async function liveRadio(read) {
+        // Match the account used for playback, even while browsing foreign charts.
+        const country = (await read('/v1/me/storefront', {})).data[0]?.id;
+        if (typeof country !== 'string' || !/^[a-z]{2}$/.test(country)) throw new Error();
         const page = await read('/v1/catalog/' + country + '/stations', { 'filter[featured]': 'apple-music-live-radio' });
         const songs = [];
         for (const station of page.data) {
@@ -108,15 +111,15 @@
                 if (page?.errors?.length || !Array.isArray(page?.data) || page.data.length > (params.limit ?? 100)) throw new Error();
                 return page;
             }
+            if (stations) {
+                const result = await liveRadio(read);
+                checkSession();
+                return publish(result);
+            }
             const playlistId = favorites && category === 'songs' ? await favoritePlaylist(read) : '';
             const filterFavorites = favorites && !playlistId;
             const country = [kit.storefrontId, location.pathname.split('/')[1], 'us']
                 .find(v => /^[a-z]{2}$/.test(v));
-            if (stations) {
-                const result = await liveRadio(read, country);
-                checkSession();
-                return publish(result);
-            }
             let path = catalog ? '/v1/catalog/' + country + '/' + category.slice(8) : '/v1/me/library/' + category;
             if (playlistId) path = '/v1/me/library/playlists/' + playlistId + '/tracks';
             else if (id) path += '/' + id + (artistAlbums ? '/albums' : '/tracks');

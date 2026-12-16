@@ -333,7 +333,13 @@ internal sealed class ApplePlayer : IAsyncDisposable
             try { await surface.Evaluate("globalThis.girlieKit?.cancel()"); }
             catch (Exception) { }
         }
-        if (selection == serial) await Control("pause");
+        bool stopped = false;
+        if (selection == serial && IsStation && attached)
+        {
+            try { stopped = (bool?)await surface.Evaluate("globalThis.girlieKit?.stopStation()") == true; }
+            catch (Exception) { /* Fall back to the media element. */ }
+        }
+        if (!stopped && selection == serial) await Control("pause");
         if (selection != serial) return;
         Playing = false;
         Publish();

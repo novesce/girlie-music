@@ -24,7 +24,8 @@ function fixture(origin = 'https://music.apple.com') {
             } else calls.push(queue.station ? 'station ' + queue.station : 'queue ' + queue.song);
         },
         async play() { calls.push('play'); this.isPlaying = true; },
-        async pause() { calls.push('pause'); this.isPlaying = false; }
+        async pause() { calls.push('pause'); this.isPlaying = false; },
+        async stop() { calls.push('stop'); this.isPlaying = false; }
     };
     const page = { location: { origin }, MusicKit: { getInstance: () => kit } };
     runInNewContext(setup, page);
@@ -160,7 +161,39 @@ test('live radio and songs use distinct queues and polling never restarts the st
     assert.equal(api.read(2, '', false).phase, 'started');
     api.read(3, '789', false);
     await setImmediate();
-    assert.deepEqual(calls, ['queue 123', 'play', 'pause', 'station ra.123', 'play', 'pause', 'queue 789', 'play']);
+    assert.deepEqual(calls, ['queue 123', 'play', 'pause', 'station ra.123', 'play', 'stop', 'queue 789', 'play']);
+    assert.equal(await api.stopStation(), false);
+    assert.equal(kit.isPlaying, true);
+});
+
+test('radio pause ends the stream and only a new Play request rejoins it', async () => {
+    const { api, kit, calls } = fixture();
+    kit.isAuthorized = true;
+    api.read(1, '', false, 'ra.123');
+    await setImmediate();
+    assert.equal(await api.stopStation(), true);
+    api.read(2, '', false);
+    await setImmediate();
+    assert.equal(kit.isPlaying, false);
+    api.read(3, '', false, 'ra.123');
+    await setImmediate();
+    api.read(4, '', false, 'ra.456');
+    await setImmediate();
+    assert.deepEqual(calls, ['station ra.123', 'play', 'stop', 'station ra.123', 'play', 'stop', 'station ra.456', 'play']);
+});
+
+test('a late live start is stopped if the request was cancelled during play', async () => {
+    const { api, kit, calls } = fixture();
+    const starting = Promise.withResolvers();
+    kit.isAuthorized = true;
+    kit.play = async () => { await starting.promise; kit.isPlaying = true; };
+    api.read(1, '', false, 'ra.123');
+    await setImmediate();
+    api.cancel();
+    starting.resolve();
+    await setImmediate();
+    assert.equal(kit.isPlaying, false);
+    assert.deepEqual(calls, ['station ra.123', 'stop']);
 });
 
 test('reject malformed or ambiguous station IDs before contacting the player', async () => {
