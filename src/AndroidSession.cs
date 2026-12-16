@@ -15,7 +15,7 @@ internal static partial class AndroidPlayer
         """;
 
     // An unreadable report is not proof that playback has stopped.
-    internal readonly record struct SessionReport(AndroidSession? Song, bool CanControl, bool Idle);
+    internal readonly record struct SessionReport(AndroidSession? Song, bool CanControl, bool Idle, bool CanSleep);
 
     [GeneratedRegex(@"^state=PlaybackState \{state=([A-Z_]+\([0-9]+\)), position=(-?[0-9]{1,15}), buffered position=-?[0-9]+, speed=([0-9]{1,2}(?:\.[0-9]{1,8})?), updated=([0-9]{1,15})[,}]")]
     private static partial Regex PlaybackLine();
@@ -46,7 +46,7 @@ internal static partial class AndroidPlayer
         var owners = lines.Where(line => line.StartsWith(owner, StringComparison.Ordinal)).ToArray();
         if (owners.Length != 1) return default;
         bool target = owners[0].StartsWith(owner + Package + "/", StringComparison.Ordinal);
-        bool found = false, idle = true;
+        bool found = false, idle = true, otherActive = false;
         AndroidSession? song = null;
         for (int i = 0; i < lines.Length;)
         {
@@ -65,7 +65,7 @@ internal static partial class AndroidPlayer
             {
                 // On the Play image, Google Search can keep an active but
                 // empty NONE session alongside the media-button owner.
-                if (status != "NONE(0)") target = false;
+                if (status != "NONE(0)") { target = false; otherActive = true; }
                 continue;
             }
             if (found) return default;
@@ -80,7 +80,7 @@ internal static partial class AndroidPlayer
                 if (metadata.Length == 1) song = SongInfo(metadata[0], state, uptime, !idle);
             }
         }
-        return new(target ? song : null, target && found, idle);
+        return new(target ? song : null, target && found, idle, idle && !otherActive);
     }
 
     private static async Task<SessionReport> ReadSessionAsync(string serial, CancellationToken token) =>
@@ -89,7 +89,7 @@ internal static partial class AndroidPlayer
     internal static async Task<bool> CanControlAsync(string serial, CancellationToken token) =>
         (await ReadSessionAsync(serial, token)).CanControl;
 
-    internal static async Task<AndroidSession?> SessionAsync(CancellationToken token)
+    internal static async Task<AndroidSession?> SessionAsync(CancellationToken token, IdleTimer? timer = null)
     {
         token.ThrowIfCancellationRequested();
         if (!Available) return null;
@@ -98,10 +98,17 @@ internal static partial class AndroidPlayer
         try
         {
             var serial = await Running(limit.Token);
-            return serial == null ? null : (await ReadSessionAsync(serial, limit.Token)).Song;
+            if (serial == null) { timer?.Reset(); return null; }
+            var state = await ReadSessionAsync(serial, limit.Token);
+            if (timer != null && timer.Observe(Environment.TickCount64, HiddenMarker(), state))
+            {
+                limit.CancelAfter(TimeSpan.FromSeconds(30));
+                if (await TrySleepAsync(serial, timer, limit.Token)) return null;
+            }
+            return state.Song;
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
-        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { return null; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { timer?.Reset(); return null; }
+        catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception) { timer?.Reset(); return null; }
     }
 
     internal static async Task<bool> PauseForDesktopAsync(CancellationToken token)

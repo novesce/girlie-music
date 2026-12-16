@@ -158,7 +158,13 @@ internal static partial class AndroidPlayer
             start.ArgumentList.Add(arg);
         // The headless (-no-window) binary in the Linux SDK lacks PulseAudio.
         // The hidden Qt renderer keeps audio working without mapping a window.
-        if (hidden) start.ArgumentList.Add("-qt-hide-window");
+        if (hidden)
+        {
+            start.ArgumentList.Add("-qt-hide-window");
+            // Limit this background launch only. Visible sessions keep the AVD's RAM setting.
+            start.ArgumentList.Add("-memory");
+            start.ArgumentList.Add("2048");
+        }
         start.Environment["ANDROID_HOME"] = Sdk;
         start.Environment["ANDROID_SDK_ROOT"] = Sdk;
         start.Environment["ANDROID_AVD_HOME"] = AvdHome;

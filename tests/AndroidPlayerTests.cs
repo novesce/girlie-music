@@ -31,8 +31,10 @@ internal static class AndroidPlayerTests
         var desktopLatency = Environment.GetEnvironmentVariable("PULSE_LATENCY_MSEC");
         var emulator = AndroidPlayer.EmulatorStart();
         var background = AndroidPlayer.EmulatorStart(hidden: true);
-        Check(!emulator.ArgumentList.Contains("-qt-hide-window") &&
-            background.ArgumentList.SequenceEqual(emulator.ArgumentList.Append("-qt-hide-window")) &&
+        Check(!emulator.ArgumentList.Contains("-qt-hide-window") && !emulator.ArgumentList.Contains("-memory") &&
+            background.ArgumentList.SequenceEqual(emulator.ArgumentList.Concat(["-qt-hide-window", "-memory", "2048"])),
+            "limit only the hidden emulator to 2048 MiB and preserve visible AVD settings");
+        Check(background.Environment["ANDROID_AVD_HOME"] == emulator.Environment["ANDROID_AVD_HOME"] &&
             !background.ArgumentList.Contains("-no-window") &&
             background.Environment["QEMU_AUDIO_DAC_FIXED_FREQ"] == "48000",
             "hide the window without changing the profile or disabling sound");

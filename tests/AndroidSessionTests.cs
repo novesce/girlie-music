@@ -40,6 +40,33 @@ internal static class AndroidSessionTests
         Check(Read(owner, assistant) is { Song: null, Idle: true, CanControl: false }, "no Apple session");
         Check(Read(owner, apple.Replace("PLAYING(3)", "NONE(0)")) is { Song: null, Idle: true }, "empty session");
         Check(Read(owner, apple.Replace("metadata:", "missing:")) is { Song: null, Idle: false }, "missing metadata");
+        var timer = new AndroidPlayer.IdleTimer();
+        var boot = Guid.NewGuid();
+        var quiet = Read(owner, paused, assistant);
+        var competing = Read(owner, paused, assistant.Replace("NONE(0)", "PLAYING(3)"));
+        var buffering = Read(owner, apple.Replace("PLAYING(3)", "BUFFERING(6)"));
+        long now = 0;
+        void AlmostIdle()
+        {
+            for (int i = 0; i < 50; i++, now += 6000)
+                Check(!timer.Observe(now, boot, quiet), "require five continuous idle minutes");
+        }
+        AlmostIdle();
+        Check(timer.Observe(now, boot, quiet), "paused hidden session expires at five minutes");
+        foreach (var busy in new[] { sample, competing, buffering, default(AndroidPlayer.SessionReport) })
+        {
+            Check(!timer.Observe(now, boot, busy), "keep playing, buffering, competing or unreadable sessions");
+            AlmostIdle();
+        }
+        Check(!timer.Observe(now, null, quiet), "never expire a visible or unverified device");
+        AlmostIdle();
+        boot = Guid.NewGuid();
+        AlmostIdle();
+        now += 60_000;
+        AlmostIdle();
+        timer.Reset();
+        AlmostIdle();
+        Check(timer.Observe(now, boot, Read(owner, assistant)), "expire a hidden device with no music session");
         foreach (var report in new[] {
             Read(owner, apple, apple), Read(owner, apple, assistant.Replace("NONE(0)", "PLAYING(3)")),
             Read(owner.Replace("music/", "music.fake/"), apple), Read(owner, owner, apple), Read(apple),

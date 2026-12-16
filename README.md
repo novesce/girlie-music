@@ -328,6 +328,14 @@ managing downloads. Changing window mode restarts only the emulator,
 interrupting Android audio but keeping its data. You can shut it down
 with **Preferences → Android player → Stop Android**.
 
+Hidden launches request 2 GiB of guest RAM. The emulator also needs some
+memory on Linux. While Girlie is running, it closes the hidden emulator
+after five idle minutes, including time paused. This clears the paused
+session and keeps your sign-in and downloads. Select a download again to
+restart Android. Playback, buffering, folder syncs and download scans reset
+the timer. Visible Android windows keep the device's usual RAM setting
+and stay open until you close them.
+
 Girlie uses ADB to navigate the app’s **Library → Downloaded → Songs**
 screen. Leave the Android controls alone during refresh. The scan keeps
 song titles and artists in memory and looks for the downloaded marker.

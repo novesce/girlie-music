@@ -50,6 +50,7 @@ internal sealed partial class MainWindow
         CancellationToken lifetime = default)
     {
         if (closing) return;
+        if (!desktop) androidIdle.Reset();
         ++switchVersion;
         switching?.Cancel();
         using var next = CancellationTokenSource.CreateLinkedTokenSource(androidLifetime.Token, lifetime);

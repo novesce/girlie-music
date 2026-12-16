@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     private Control AndroidSection()
     {
         var info = AndroidPlayer.Available
-            ? "Use Open app to sign in or manage downloads. Choose Run hidden to play downloaded songs from Girlie without an Android window."
+            ? "Use Open app to sign in or manage downloads. Run hidden uses 2 GiB of guest RAM and closes after five idle minutes."
             : "To test Apple Music for Android, set up the Android 15 emulator and SDK tools as described in the README.";
         var install = Btn("Install APKM", PickAndroidPackage, "open");
         var open = Btn("Open app", () => OpenAndroid(), "music", true);
@@ -57,6 +57,7 @@ internal sealed partial class MainWindow
 
         async void Adjust(int step)
         {
+            androidIdle.Reset();
             lower.IsEnabled = raise.IsEnabled = false;
             try
             {
@@ -111,6 +112,7 @@ internal sealed partial class MainWindow
         bool hidden = false, bool restart = false)
     {
         if (openingAndroid) { Toast("Android is already starting."); return; }
+        androidIdle.Reset();
         if (song != null && !FavoriteSongs.Eligible(song)) { Toast("Choose a catalog song."); return; }
         openingAndroid = true;
         Toast(package == null ? "Opening Apple Music on Android…" : "Checking the Apple Music package and starting Android…");

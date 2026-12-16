@@ -13,6 +13,7 @@ internal sealed partial class MainWindow
     private bool androidDeck, checkingAndroid;
     private long sampledAt, pollAfter, switchVersion;
     private int absentReports;
+    private readonly AndroidPlayer.IdleTimer androidIdle = new();
     private event Action? androidChanged;
     private bool DesktopBusy => isLocal || apple.Playing || apple.Loading || apple.Track.Count != 0;
     private double AndroidPosition => androidNow is { } s
@@ -43,7 +44,9 @@ internal sealed partial class MainWindow
         checkingAndroid = true;
         try
         {
-            var song = await AndroidPlayer.SessionAsync(androidLifetime.Token);
+            bool busy = openingAndroid || folderTask != null;
+            if (busy) androidIdle.Reset();
+            var song = await AndroidPlayer.SessionAsync(androidLifetime.Token, busy ? null : androidIdle);
             if (closing || version != switchVersion || switching != null) return;
             pollAfter = Environment.TickCount64 + (song != null || isAndroid ? 1500 : 6000);
             if (song == null)

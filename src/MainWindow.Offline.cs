@@ -67,6 +67,7 @@ internal sealed partial class MainWindow
     private async void ReadOffline(AndroidSong? song = null, bool sync = false)
     {
         if (folderTask != null) { Toast("A download list or folder sync is in progress."); return; }
+        androidIdle.Reset();
         using var task = CancellationTokenSource.CreateLinkedTokenSource(androidLifetime.Token);
         folderTask = task;
         void Status(string message)
