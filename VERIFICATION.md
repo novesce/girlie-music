@@ -91,7 +91,21 @@ These measurements exclude the network, actual playback and rendering.
 `FirefoxRuntimeTests` checks runtime selection, invalid overrides and
 separate Nightly and stable profile paths. `GeckoInstallerTests` checks
 archive selection, signature status parsing, key fingerprints, invalid
-signatures and build metadata. These tests use fixtures.
+signatures and build metadata. A matching build requests only the listing
+and metadata. Invalid or missing metadata must still go through archive
+verification. `GeckoScheduleTests` checks the timer, launcher paths,
+retry limits and protection of unrelated unit files. These tests use fixtures.
+
+On a systemd desktop, enable monthly checks in **Preferences → Private Gecko**.
+Use `systemctl --user list-timers girlie-music-gecko-update.timer` to verify
+the first day of the next month. Disable and re-enable the timer to check
+that the setting persists. The following checks validate the generated
+units and the local schedule without triggering an update.
+
+```sh
+systemd-analyze --user verify girlie-music-gecko-update.timer girlie-music-gecko-update.service
+systemd-analyze calendar --iterations=3 '*-*-01 00:00:00'
+```
 
 For a live installation test, run `girlie-music --install-gecko` under
 a fresh user data directory. Check that the `current` symlink resolves

@@ -27,6 +27,7 @@ MediaTests.Run().GetAwaiter().GetResult();
 PlaybackTests.Run();
 FirefoxRuntimeTests.Run();
 GeckoInstallerTests.Run();
+GeckoScheduleTests.Run();
 SignInTests.Run();
 FlacEncoderTests.Run();
 DownloadsTests.Run().GetAwaiter().GetResult();

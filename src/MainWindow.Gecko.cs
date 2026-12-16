@@ -10,17 +10,23 @@ internal sealed partial class MainWindow
         var installed = GeckoInstaller.InstalledBuild;
         var details = PageNote("", size: 14);
         var progress = PageNote("", Accent, 14);
+        var monthly = StyledToggle("Monthly Nightly updates", GeckoSchedule.Enabled);
+        var schedule = Card(Col(4,
+            Line("*,Auto", Txt("Monthly updates", 16, bold: true), monthly),
+            PageNote("Check at midnight on the first of each month, even with Girlie closed. Missed checks run at your next login.", size: 13)
+        ), padding: 15);
         Button button = null!;
         var dismiss = Btn("Close", CloseDialog);
         var active = new CancellationTokenSource();
         var token = active.Token;
         button = Btn(installed == null ? "Install Nightly" : "Check for updates", () => Run(Install()), "download", true);
-        var panel = Col(14,
+        monthly.Click += (_, _) => Run(ChangeSchedule());
+        var panel = Col(12,
             Line("*,Auto", DisplayText("Private Gecko", 30), Btn("", CloseDialog, "close", hint: "Close")),
             Card(Col(9, Caption("Firefox Nightly", Accent), details), padding: 15),
-            PageNote("Girlie downloads a Linux x86-64 copy of Firefox Nightly directly from Mozilla and verifies its signature before installing it in your Girlie data folder."),
-            PageNote("Audio and library access run in the background. Sign-in and videos use a visible window. Nightly has a separate profile, so you may need to sign in once."),
-            PageNote("Each install or update check downloads about 100 MB. You’ll need GnuPG, tar and xz. Check here for new Nightly builds.", size: 13),
+            schedule,
+            PageNote("Girlie checks the build ID first and verifies Mozilla’s signature before installing an update. A new download is about 100 MB."),
+            PageNote("The private player uses its own sign-in. Updates take effect next time the player starts. Requires Linux x86-64, GnuPG, tar and xz.", size: 13),
             progress, Line("*,Auto", dismiss, button));
         panel.DetachedFromVisualTree += (_, _) => { active.Cancel(); active.Dispose(); };
         Describe();
@@ -28,6 +34,7 @@ internal sealed partial class MainWindow
 
         void Describe()
         {
+            schedule.IsVisible = installed != null || GeckoSchedule.Enabled;
             details.Text = installed == null ? "No private runtime installed. You can also use a system browser." : $"Installed build {installed}.";
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIRLIE_FIREFOX")))
                 details.Text += " GIRLIE_FIREFOX overrides automatic selection.";
@@ -35,10 +42,30 @@ internal sealed partial class MainWindow
                 details.Text += " Girlie uses this copy before any system browser.";
         }
 
+        async Task ChangeSchedule()
+        {
+            if (!monthly.IsEnabled || token.IsCancellationRequested) return;
+            bool enable = monthly.IsChecked == true;
+            monthly.IsEnabled = button.IsEnabled = false;
+            progress.Text = "Updating the schedule…";
+            try
+            {
+                await GeckoSchedule.SetAsync(enable);
+                progress.Text = enable ? "Monthly updates enabled." : "Monthly updates disabled.";
+            }
+            catch (IOException e) { progress.Text = e.Message; }
+            catch (Exception) { progress.Text = "Couldn’t change the schedule. Check your systemd user session."; }
+            finally
+            {
+                monthly.IsChecked = GeckoSchedule.Enabled;
+                monthly.IsEnabled = button.IsEnabled = true;
+            }
+        }
+
         async Task Install()
         {
             if (!button.IsEnabled || token.IsCancellationRequested) return;
-            button.IsEnabled = false;
+            monthly.IsEnabled = button.IsEnabled = false;
             dismiss.Content = Txt("Cancel", 14);
             progress.Text = "Checking Mozilla’s latest build…";
             var reporter = new Progress<string>(message =>
@@ -63,7 +90,7 @@ internal sealed partial class MainWindow
             {
                 dismiss.Content = Txt("Close", 14);
                 button.Content = Txt(installed == null ? "Install Nightly" : "Check for updates", 14, "#30172b", true);
-                button.IsEnabled = true;
+                monthly.IsEnabled = button.IsEnabled = true;
             }
         }
     }

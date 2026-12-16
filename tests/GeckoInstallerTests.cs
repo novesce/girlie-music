@@ -44,7 +44,57 @@ internal static class GeckoInstallerTests
             Check(GeckoInstaller.ReadBuild(temp.FullName) == null, "invalid timestamp");
             File.WriteAllText(ini, nightly.Replace("-nightly", ""));
             Check(GeckoInstaller.ReadBuild(temp.FullName) == null, "wrong channel");
+            if (OperatingSystem.IsLinux())
+                CheckDownloads(temp.FullName, nightly, archive, link).GetAwaiter().GetResult();
         }
         finally { temp.Delete(true); }
+    }
+
+    // Only the listing and metadata are served. Stop the signed archive
+    // path at its first request, before it could launch any external tool.
+    private sealed class Release(string listing, string? metadata) : HttpMessageHandler
+    {
+        internal readonly List<string> Requests = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            const string source = "https://archive.mozilla.org/pub/firefox/nightly/latest-mozilla-central/";
+            string url = request.RequestUri!.AbsoluteUri;
+            Check(request.Method == HttpMethod.Get && url.StartsWith(source, StringComparison.Ordinal), "official source");
+            var name = url[source.Length..];
+            Requests.Add(name);
+            string? content = name == "" ? listing : name.EndsWith(".json", StringComparison.Ordinal) ? metadata : null;
+            return Task.FromResult(content == null ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound) :
+                new HttpResponseMessage { Content = new StringContent(content) });
+        }
+    }
+
+    private static async Task CheckDownloads(string root, string ini, string archive, string listing)
+    {
+        const string metadata = """
+            {"buildid":"20261201000000","moz_app_name":"firefox","moz_app_version":"172.0a1",
+             "moz_update_channel":"nightly","moz_pkg_platform":"linux-x86_64"}
+            """;
+        string description = archive.Replace(".tar.xz", ".json");
+        var current = Directory.CreateDirectory(Path.Combine(root, "current")).FullName;
+        File.WriteAllText(Path.Combine(current, "application.ini"), ini);
+        foreach (var body in new string?[] { "unused", null, metadata, "{", "[]", metadata + new string(' ', 17000),
+            metadata.Replace("20261201", "20261202"), metadata.Replace("172.0a1", "171.0a1"),
+            metadata.Replace("nightly", "beta"), metadata.Replace("x86_64", "aarch64"),
+            metadata.Replace("{", "{\"buildid\":\"20261202000000\",") })
+        {
+            var service = new Release(listing, body);
+            using var client = new HttpClient(service);
+            bool complete = File.Exists(Path.Combine(current, "firefox"));
+            bool matches = complete && body == metadata;
+            try
+            {
+                await GeckoInstaller.InstallFromAsync(client, root, new Progress<string>(), CancellationToken.None);
+                Check(matches, "only an exact matching build skips verification and download");
+            }
+            catch (HttpRequestException) when (!matches) { }
+            string[] expected = !complete ? ["", "KEY"] : matches ? ["", description] : ["", description, "KEY"];
+            Check(service.Requests.SequenceEqual(expected), "expected private update requests");
+            File.WriteAllText(Path.Combine(current, "firefox"), "");
+        }
     }
 }

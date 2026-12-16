@@ -11,8 +11,34 @@ namespace GirlieMusic;
 internal static class Program
 {
     [STAThread]
-    public static int Main(string[] args) => args is ["--install-gecko"]
-        ? InstallGecko() : AppBuilder.Configure<MusicApp>()
+    public static int Main(string[] args) => args switch
+    {
+        ["--install-gecko"] => InstallGecko(),
+        ["--scheduled-gecko"] => GeckoSchedule.Enabled && GeckoInstaller.InstalledBuild != null ? InstallGecko() : 0,
+        ["--monthly-gecko", "on" or "off"] => SetSchedule(args[1] == "on"),
+        ["--monthly-gecko", ..] => Usage(),
+        _ => Desktop(args)
+    };
+
+    private static int Usage()
+    {
+        Console.Error.WriteLine("Usage: girlie-music --monthly-gecko on|off");
+        return 2;
+    }
+
+    private static int SetSchedule(bool enable)
+    {
+        try
+        {
+            GeckoSchedule.SetAsync(enable).GetAwaiter().GetResult();
+            Console.WriteLine(enable ? "Monthly private Nightly updates enabled." : "Monthly private Nightly updates disabled.");
+            return 0;
+        }
+        catch (IOException e) { Console.Error.WriteLine(e.Message); return 1; }
+        catch (Exception) { Console.Error.WriteLine("Couldn't change the monthly update schedule."); return 1; }
+    }
+
+    private static int Desktop(string[] args) => AppBuilder.Configure<MusicApp>()
         .UsePlatformDetect()
         .With(new FontManagerOptions
         {

@@ -58,13 +58,13 @@ internal sealed partial class MainWindow
         return card;
     }
 
-    private ToggleSwitch PreferenceToggle(string key, string title, bool defaultValue, bool repaint = false)
+    private ToggleSwitch StyledToggle(string title, bool value)
     {
         var toggle = new ToggleSwitch
         {
             OnContent = null,
             OffContent = null,
-            IsChecked = Flag(prefs, key, defaultValue),
+            IsChecked = value,
             Width = 43,
             MinWidth = 0,
             HorizontalAlignment = HorizontalAlignment.Right
@@ -74,6 +74,12 @@ internal sealed partial class MainWindow
         toggle.Resources["ToggleSwitchKnobFillOn"] = Ink("#151116");
         toggle.Resources["ToggleSwitchKnobFillOnPointerOver"] = Ink("#151116");
         AutomationProperties.SetName(toggle, title);
+        return toggle;
+    }
+
+    private ToggleSwitch PreferenceToggle(string key, string title, bool defaultValue, bool repaint = false)
+    {
+        var toggle = StyledToggle(title, Flag(prefs, key, defaultValue));
         toggle.IsCheckedChanged += (_, _) =>
         {
             prefs[key] = toggle.IsChecked == true;

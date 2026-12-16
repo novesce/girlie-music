@@ -109,9 +109,31 @@ The Debian and AUR packages include the installer. Neither ships a browser.
 Girlie checks the archive with GnuPG against the [Mozilla release key](https://blog.mozilla.org/security/2026/08/10/updated-gpg-key-for-signing-firefox-and-thunderbird-releases/)
 and its pinned signing subkey before extracting it. If Mozilla changes
 signing keys, update Girlie before retrying. Use **Check for updates** in
-the same dialog to install newer builds. Each check downloads the full
-archive (about 100 MB). Earlier builds stay in the releases folder.
-Restart Girlie when convenient to switch a running player to the new build.
+the same dialog to install newer builds. Girlie checks Mozilla’s build
+metadata first and skips the archive when the installed build matches.
+If the metadata is unavailable, it checks the signed archive (about 100 MB).
+Earlier builds stay in the releases folder. The next player launch uses
+the new runtime. Updates leave active playback alone.
+
+### Monthly updates
+
+After installing the private runtime, turn on **Preferences → Private
+Gecko → Monthly updates**. This optional systemd user timer runs at
+midnight local time on the first of each month, even when Girlie is closed.
+It catches up after a missed check when your user session next runs.
+Failed checks retry up to three times at 30-minute intervals.
+This schedule updates only Girlie’s private copy.
+
+You can also manage the schedule from a terminal.
+
+```sh
+girlie-music --monthly-gecko on
+systemctl --user list-timers girlie-music-gecko-update.timer
+journalctl --user -u girlie-music-gecko-update.service
+```
+
+Turn the switch off or run `girlie-music --monthly-gecko off` to
+disable the schedule. Manual checks remain available without systemd.
 
 The private copy runs in a separate process. Audio and library access stay
 hidden. Sign-in and video playback open a visible window. Nightly uses
