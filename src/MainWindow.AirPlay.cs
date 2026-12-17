@@ -36,9 +36,7 @@ internal sealed partial class MainWindow
     {
         try
         {
-            _ = child.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-            while (await child.StandardError.ReadLineAsync() is { } line)
-                if (AirPlay.LoadFailed(line)) break;
+            await AirPlay.Monitor(child.StandardOutput, child.StandardError);
         }
         catch (Exception) { /* Stopping discovery closes both pipes. */ }
         if (closing || child != airPlay) return;

@@ -169,7 +169,7 @@ internal sealed partial class MainWindow
         offset.Text = "0";
         offset.Width = 86;
         AutomationProperties.SetName(offset, "Shift all cues in milliseconds. Positive values delay the lyrics.");
-        Grid fields = null!, row = null!, pane = null!;
+        Grid fields = null!, row = null!, pane = null!, actions = null!;
         var open = Btn("Open text", Import, "open");
         var export = Btn("Export LRC", () => Save(true), "download");
         var save = Btn("Save lyrics", () => Save(false), "check", true);
@@ -182,15 +182,63 @@ internal sealed partial class MainWindow
         fields = Line("Auto,Auto,*,Auto,Auto", open, reset, new Border(), export, save);
         row = Line("Auto,Auto,Auto,*,Auto,Auto", toggle, rewind, stamp,
             Txt("Shift all by (ms)", 13), offset, Btn("Apply", Shift));
-        var heading = Col(10, Line("Auto,*,Auto,Auto", Btn("Lyrics", OpenListening, "left"),
+        var community = new Border { IsVisible = false };
+        Grid editing = null!;
+        (string Before, string After)? change = null;
+        var undo = Btn("Undo", () =>
+        {
+            if (change is not { } recent || recent.After != editor.Text) return;
+            change = null;
+            SetDraft(recent.Before);
+            status.Text = "Restored the previous draft.";
+        }, "history", hint: "Undo the last timing estimate or community edit");
+        undo.IsEnabled = false;
+        editor.TextChanged += (_, _) => undo.IsEnabled = change is { } recent && recent.After == editor.Text;
+        void Replace(string text, string message)
+        {
+            change = (editor.Text ?? "", text);
+            SetDraft(text);
+            status.Text = message;
+        }
+        void Estimate()
+        {
+            if (!ready || busy) return;
+            try
+            {
+                Replace(LyricDraft.FillTimes(editor.Text ?? "", key == LyricTarget() ? duration : 0),
+                    "Estimated missing times. Use F8 to refine them before saving.");
+            }
+            catch (InvalidDataException e) { status.Text = e.Message; }
+        }
+        void ShowCommunity()
+        {
+            if (!ready || busy) return;
+            void Back()
+            {
+                community.IsVisible = false;
+                community.Child = null;
+                editing.IsVisible = true;
+                editor.Focus();
+            }
+            community.Child = CommunityPane(key, title.Text ?? "", editor.Text ?? "", original, Back,
+                text => { Back(); Replace(text, "Updated the draft. Review it before choosing Save lyrics."); });
+            editing.IsVisible = false;
+            community.IsVisible = true;
+        }
+        actions = Line("*,Auto,Auto,Auto", Caption("Lyric editor", Accent), undo,
+            Btn("Fill times", Estimate, "timer", hint: "Space untimed lines evenly between timed cues or song boundaries"),
+            Btn("Community lyrics", ShowCommunity, "user"));
+        actions.IsEnabled = false;
+        var heading = Col(7, Line("Auto,*,Auto,Auto", Btn("Lyrics", OpenListening, "left"),
             title, clock, Btn("", CloseDialog, "close", hint: "Close editor")),
-            Caption("Lyric editor", Accent),
+            actions,
             PageNote("Start on the first line and tap F8 as each line begins. Add a translation or pronunciation after “ | ”. Positive shifts delay all cues."),
             row);
         heading.Margin = new(0, 0, 0, 10);
         var footer = Col(9, status, fields);
         footer.Margin = new(0, 10, 0, 0);
-        pane = Rows("Auto,*,Auto", heading, editor, footer);
+        editing = Rows("Auto,*,Auto", heading, editor, footer);
+        pane = new Grid { Children = { editing, community } };
         row.IsEnabled = fields.IsEnabled = false;
         void SetDraft(string text, int caret = 0)
         {
@@ -201,7 +249,7 @@ internal sealed partial class MainWindow
         void SetBusy(bool value)
         {
             busy = value;
-            fields.IsEnabled = row.IsEnabled = editor.IsEnabled = ready && !busy;
+            actions.IsEnabled = fields.IsEnabled = row.IsEnabled = editor.IsEnabled = ready && !busy;
         }
         void Tap()
         {
@@ -299,6 +347,7 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel);
         pane.AddHandler(KeyDownEvent, (_, e) =>
         {
+            if (community.IsVisible) return;
             if (e.Key == Key.F8 && e.KeyModifiers == KeyModifiers.None)
             {
                 e.Handled = true;

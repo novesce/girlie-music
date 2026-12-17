@@ -14,6 +14,8 @@ internal static class Settings
         ["accent"] = ThemeColors.Pink,
         ["themeColors"] = JsonSerializer.SerializeToNode(ThemeColors.Default, ThemePreset.Options),
         ["translucent"] = false,
+        ["liquidGlass"] = false,
+        ["glassAmount"] = 70,
         ["windowOpacity"] = ThemePreset.DefaultOpacity,
         ["level"] = .7,
         ["impulse"] = "",

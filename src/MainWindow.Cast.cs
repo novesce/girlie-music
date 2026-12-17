@@ -87,23 +87,25 @@ internal sealed partial class MainWindow
             setup.Token.ThrowIfCancellationRequested();
             failure = "Couldn’t reach the Cast receiver. Check the Wi-Fi network and firewall.";
             session.Relay = new CastRelay(CastRelay.LocalFor(device.Address), device.Address,
-                (target, token) => Dispatcher.UIThread.InvokeAsync(() => session.Audio.StreamTo(target, token)));
+                (target, started, token) => Dispatcher.UIThread.InvokeAsync(() => session.Audio.StreamTo(target, started, token)));
             await session.Client.Play(device, session.Relay.Url, setup.Token);
-            await session.Relay.Connected.WaitAsync(setup.Token);
+            await session.Client.WaitForStream(session.Relay.Connected, setup.Token);
             if (session.Relay.Completion.IsCompleted) throw new IOException();
             setup.Token.ThrowIfCancellationRequested();
             failure = "Couldn’t switch to the Cast output.";
             await spatial.SelectOutput(output);
             if (closing || cast != session) return;
             session.Stop.Token.ThrowIfCancellationRequested();
+            failure = "The Cast stream disconnected.";
+            if (session.Client.Disconnected.IsCompleted || session.Relay.Completion.IsCompleted) throw new IOException();
             session.Ready = true;
             spatialBusy = false;
             spatialChanged += CheckCastOutput;
             spatialChanged?.Invoke();
             castChanged?.Invoke();
             Toast("Casting to " + device.Name);
-            await session.Relay.Completion;
-            if (session.Ready) await FinishCast(session, "The Cast stream disconnected.");
+            await Task.WhenAny(session.Relay.Completion, session.Client.Disconnected);
+            if (session.Ready) await FinishCast(session, failure);
         }
         catch (Exception)
         {
@@ -154,6 +156,10 @@ internal sealed partial class MainWindow
         {
             if (searching != null || closing) return;
             using var token = searching = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            // An expired mDNS address may now belong to a different receiver.
+            devices = [];
+            list.ItemsSource = null;
+            list.SelectedIndex = -1;
             hint.Text = "Looking for speakers and displays…";
             Update();
             try

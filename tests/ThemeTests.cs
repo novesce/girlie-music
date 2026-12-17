@@ -42,6 +42,14 @@ internal static class ThemeTests
             (string?)target["folder"] != "unchanged")
             throw new Exception("Theme import changed unrelated preferences or lost appearance settings.");
 
+        source["liquidGlass"] = true;
+        source["glassAmount"] = 85;
+        Load(Encoding.UTF8.GetString(ThemePreset.Export(source)));
+        if ((bool?)target["liquidGlass"] != true || (int?)target["glassAmount"] != 85)
+            throw new Exception("Lost glass settings in version 3.");
+        Load(json);
+        if ((bool?)target["liquidGlass"] != false || (int?)target["glassAmount"] != 70)
+            throw new Exception("Version 2 must restore the ordinary window.");
         string original = target.ToJsonString();
         void Reject(string text)
         {

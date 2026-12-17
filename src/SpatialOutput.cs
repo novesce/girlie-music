@@ -6,7 +6,7 @@ namespace GirlieMusic;
 
 // The filter lives in a client process. Closing it removes both nodes from
 // PipeWire. We never set the desktop default or edit the user's audio graph.
-internal sealed class SpatialOutput(Action<string> localDevice, Action failed) : IDisposable
+internal sealed class SpatialOutput(Action<string> localDevice, Action failed, Func<string, bool>? needsMix = null) : IDisposable
 {
     private static readonly string Session = Guid.NewGuid().ToString("N");
     internal static void TagPlayer(ProcessStartInfo start)
@@ -19,13 +19,15 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
     private readonly SemaphoreSlim gate = new(1);
     private bool disposed;
     private string sink = "";
-    internal string StudioMonitor => !disposed && filter is { HasExited: false } && sink.Length > 0 ? sink + ".monitor" : "";
+    internal MixGraph? Mix { get; private set; }
+    internal string StudioMonitor => !disposed && filter is { HasExited: false } && sink.Length > 0
+        ? sink + ".monitor" : Mix != null ? (Mix.Deck == 0 ? Mix.Primary : Mix.Secondary) + ".monitor" : "";
     public string Selected { get; private set; } = "";
 
     internal sealed record Destination(uint Index, string Name, string Label, bool Network);
     internal Destination? Output { get; private set; }
     internal event Action? OutputChanged;
-    private string Target => sink != "" ? sink : Output?.Name ?? "";
+    private string Target => Mix?.Primary ?? (sink != "" ? sink : Output?.Name ?? "");
 
     // Keep device descriptions for display only. PulseAudio accepts special
     // selectors and numeric indices where we need an exact, stable node name.
@@ -156,6 +158,17 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         }
     }
 
+    internal async Task SetMix(bool enabled)
+    {
+        await gate.WaitAsync();
+        try
+        {
+            if (!disposed && (Mix != null) != enabled)
+                await Apply(Selected, Output, enabled);
+        }
+        finally { gate.Release(); }
+    }
+
     public async Task Select(string filename)
     {
         await gate.WaitAsync();
@@ -173,13 +186,15 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
     // Serialize device and effect changes. When an effect is active, replace
     // only our filter and direct its playback node to the new destination.
     // Both players continue to feed the private sink, including its monitor.
-    private async Task Apply(string filename, Destination? device)
+    private async Task Apply(string filename, Destination? device, bool? enableMix = null)
     {
         Process? next = null;
+        MixGraph? mix = null;
+        bool mixing = enableMix ?? needsMix?.Invoke(device?.Name ?? "default") ?? (Mix != null);
         bool routing = false;
         try
         {
-            if (events == null && (filename != "" || device != null))
+            if (events == null && (mixing || filename != "" || device != null))
             {
                 events = Start(true, "pactl", "subscribe");
                 _ = Watch(events);
@@ -206,11 +221,22 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
             }
             if (disposed) return;
             string target = name != "" ? name : device?.Name ?? "";
+            if (mixing)
+            {
+                mix = await MixGraph.Open(target);
+                if (disposed) return;
+                target = mix.Primary;
+            }
             routing = true;
             await Route(target);
             if (disposed) return;
             if (next is { HasExited: true } || events is { HasExited: true }) throw new IOException();
             localDevice(target);
+            var oldMix = Mix;
+            Mix = mix;
+            mix = null;
+            oldMix?.Dispose();
+            if (Mix != null) _ = CheckMix(Mix);
             var old = filter;
             filter = next;
             next = null;
@@ -232,7 +258,7 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
             if (Target == "") StopEvents();
             throw;
         }
-        finally { Stop(next); }
+        finally { mix?.Dispose(); Stop(next); }
     }
 
     // Firefox creates fresh streams for songs, video and radio. Only inspect
@@ -264,6 +290,18 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         await Lost(source);
     }
 
+    private async Task CheckMix(MixGraph graph)
+    {
+        await graph.Exit;
+        await gate.WaitAsync();
+        try
+        {
+            if (disposed || Mix != graph) return;
+            await Fallback();
+        }
+        finally { gate.Release(); }
+    }
+
     private async Task CheckFilter(Process source)
     {
         try { await source.WaitForExitAsync(); }
@@ -287,7 +325,7 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         try { await Route(""); }
         catch (Exception) { /* PipeWire may be restarting. Drop persistent routing. */ }
         if (disposed) return;
-        bool effect = Selected != "";
+        bool effect = Selected != "" || Mix != null;
         Reset();
         if (effect) failed();
         else OutputChanged?.Invoke();
@@ -307,6 +345,8 @@ internal sealed class SpatialOutput(Action<string> localDevice, Action failed) :
         sink = Selected = "";
         Output = null;
         localDevice("");
+        Mix?.Dispose();
+        Mix = null;
         StopEvents();
         Stop(old);
     }

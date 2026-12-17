@@ -147,7 +147,7 @@ internal sealed class Client
                             return JsonNode.Parse(data)?["next"]?.AsObject();
                         }
                         var song = playback.Advance(args, Pop);
-                        if (song != null) post("playTrack", song.ToJsonString(), "");
+                        if (song != null) post((bool?)args["ended"] == true ? "playNext" : "playTrack", song.ToJsonString(), "");
                         break;
                     default:
                         post("library", library.Value.Command(topic, args), "");

@@ -1,0 +1,19 @@
+[package]
+name = "girlie-atmos"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-3.0-only"
+publish = false
+description = "CPU renderer for local TrueHD Atmos and E-AC-3 JOC tracks in Girlie Music"
+
+[dependencies]
+anyhow = "1"
+hound = "3.5"
+serde_json = "1"
+tempfile = "3"
+oadec-engine = { git = "https://github.com/blast1see/oadec", rev = "9592dc198e078647ff8e9ea0c5ed90c45185571d" }
+oadec-render = { git = "https://github.com/blast1see/oadec", rev = "9592dc198e078647ff8e9ea0c5ed90c45185571d" }
+
+[lints.rust]
+unsafe_code = "forbid"

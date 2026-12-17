@@ -57,6 +57,7 @@ internal sealed partial class MainWindow
     {
         frame.Background = Tint(colors.Background, Translucent && CanBlend ? WindowFill : 100);
         BackdropChanged?.Invoke();
+        if (GlassEnabled) RefreshGlass();
     }
 
     private Control TranslucencyControls()
@@ -133,7 +134,8 @@ internal sealed partial class MainWindow
         {
             prefs["sidebarOpacity"] = (int)Math.Round(slider.Value);
             value.Text = $"{SidebarOpacity}%";
-            rail.Background = SidebarBrush();
+            if (GlassEnabled && rail.Background is ImageBrush brush) brush.Opacity = SidebarOpacity / 100d;
+            else rail.Background = SidebarBrush();
             save.Stop();
             save.Start();
         };

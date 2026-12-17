@@ -28,6 +28,8 @@ internal sealed partial class MainWindow
             Line("*,Auto", DisplayText("music tools", 34), Btn("", CloseDialog, "close", hint: "Close")),
             Caption("Listening", Accent),
             Tool("Lyrics & listening", "Synced lyrics, smart playlists and listening stats", "music", OpenListening),
+            Tool("Auto Mix", "Beat detection, spectral crossfades and stream transitions", "shuffle", OpenMix),
+            Tool("Local Atmos", "TrueHD and E-AC-3 JOC for headphones or speakers", "sound", () => OpenAtmos()),
             Tool("Audio studio", "Ten-band equalizer and live spectrum", "sound", OpenStudio),
             Tool("Audio output", "This computer and available network speakers", "radio", OpenOutputs),
             SpeedControls(),

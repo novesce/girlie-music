@@ -36,9 +36,10 @@ internal sealed class CiderSession : IDisposable
             // encoded or decoded a second time inside the web process.
             files[path] = mime == "" ? "" : $"data:{mime};base64,{Convert.ToBase64String(data)}";
         }
+        var modules = CiderPackageModules.Link(package, files);
         return JsonSerializer.Serialize(new { type = "init", girlie = new
         {
-            id = package.Id, name = package.Name, main = package.Main, config, state, files
+            id = package.Id, name = package.Name, main = package.Main, config, state, files, modules
         }});
     }
 
@@ -54,6 +55,10 @@ internal sealed class CiderSession : IDisposable
     internal void Update(string serializedState) => Write(serializedState);
     internal void Send(object message) => Write(JsonSerializer.Serialize(message));
     internal void Show() => Write("show");
+    internal void Window(string operation)
+    {
+        if (operation is "hide" or "maximize" or "minimize") Write(operation);
+    }
     private void Write(string line)
     {
         if (!disposed && !outgoing.Writer.TryWrite(line)) Dispose();
@@ -156,12 +161,14 @@ internal static class CiderProtocol
         return action switch
         {
             "play" or "pause" or "toggle" or "next" or "previous" or "stop" => value == null,
-            "song" => Text(value, 20) is { Length: > 0 } id && id[0] != '0' && id.All(char.IsAsciiDigit),
+            "queued" => Text(value, 32) is { Length: 32 } key && key.All(char.IsAsciiHexDigit),
+            "song" or "save" => Text(value, 20) is { Length: > 0 } id && id[0] != '0' && id.All(char.IsAsciiDigit),
             "repeat" => Text(value, 4) is "all" or "one" or "none",
             "shuffle" => value is JsonValue flag && flag.TryGetValue<bool>(out _),
             "speed" => value is JsonValue speed && speed.TryGetValue<double>(out var n) && DesktopMedia.PlaybackRates.Contains(n),
             "seek" => Between(value, 0, 604800),
             "volume" => Between(value, 0, 1),
+            "panel" => Text(value, 8) is "playlist" or "mini" or "studio" or "airplay",
             "copy" => Text(value, 4096) != "",
             "preset" => Text(value, 512).EndsWith(".wav", StringComparison.OrdinalIgnoreCase),
             _ => false

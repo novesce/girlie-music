@@ -49,7 +49,14 @@ internal static class GoogleCastTests
         catch (OperationCanceledException) { }
         try { cast.Play(devices[0], url, cancelled).GetAwaiter().GetResult(); throw new Exception("Cast not cancelled."); }
         catch (OperationCanceledException) { }
+        cast.WaitForStream(Task.CompletedTask, default).GetAwaiter().GetResult();
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startup = cast.WaitForStream(pending.Task, default);
+        Check(!cast.Disconnected.IsCompleted && !startup.IsCompleted);
         cast.Dispose();
+        try { startup.WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult(); throw new Exception("Cast proceeded after disconnect."); }
+        catch (IOException) { }
+        Check(cast.Disconnected.IsCompletedSuccessfully && !pending.Task.IsCompleted);
         try { cast.Play(devices[0], url, default).GetAwaiter().GetResult(); throw new Exception("Reused Cast connection."); }
         catch (ObjectDisposedException) { }
     }

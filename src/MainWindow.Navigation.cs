@@ -148,9 +148,12 @@ internal sealed partial class MainWindow
 
     private void Sidebar()
     {
-        rail.Width = RailWidth;
+        rail.Width = RailWidth - (GlassEnabled ? 12 : 0);
+        rail.Margin = GlassEnabled ? new Thickness(12, 0, 0, 0) : new Thickness(0);
+        rail.CornerRadius = new(GlassEnabled ? 23 : 0);
         rail.Background = SidebarBrush();
-        rail.Padding = new(0, 15, 11, 14);
+        rail.Padding = new(0, 15, GlassEnabled ? 5 : 11, 14);
+        if (GlassEnabled) RefreshGlass();
         rail.IsVisible = Flag(prefs, "showSide", true);
         if (!rail.IsVisible) return;
         Button Link(string label, string glyph, Action select, bool active = false, int count = 0)

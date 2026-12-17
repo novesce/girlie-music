@@ -80,6 +80,9 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
             using var zip = new ZipArchive(input, ZipArchiveMode.Read, leaveOpen: true, entryNameEncoding: Utf8);
             if (zip.Entries.Count != count) throw Error("Incorrect ZIP entry count.");
             var reader = new PackageReader();
+            // Some archive tools include a single ./ root. Require the same
+            // spelling on every entry so aliases cannot defeat duplicate checks.
+            bool relative = zip.Entries.All(f => f.FullName.StartsWith("./", StringComparison.Ordinal));
             foreach (var item in zip.Entries)
             {
                 bool directory = item.FullName.EndsWith('/');
@@ -88,7 +91,9 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
                     (item.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0 ||
                     directory && item.Length != 0 || item.CompressedLength > MaxArchive)
                     throw Error("Cider ZIPs must contain only regular, unencrypted files and folders.");
-                reader.Add(directory ? item.FullName[..^1] : item.FullName, directory, item.Length, item.Open);
+                string path = relative ? item.FullName[2..] : item.FullName;
+                if (directory && path == "") continue;
+                reader.Add(directory ? path[..^1] : path, directory, item.Length, item.Open);
             }
             return reader.Finish();
         }
@@ -103,8 +108,22 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
         var root = new DirectoryInfo(path);
         for (var dir = root; dir != null; dir = dir.Parent)
             if (dir.LinkTarget != null) throw Error("Select a Cider plugin folder without symbolic links.");
-        if (!Manifests.Any(file => File.Exists(Path.Combine(root.FullName, file))))
-            throw Error("Select the built plugin folder containing plugin.yml.");
+        static bool HasManifest(DirectoryInfo folder) =>
+            Manifests.Any(file => File.Exists(Path.Combine(folder.FullName, file)));
+        if (!HasManifest(root))
+        {
+            // Vite templates build to dist/ or dist/<identifier>/. Never
+            // read a project's source tree, private keys or dependencies.
+            var build = new DirectoryInfo(Path.Combine(root.FullName, "dist"));
+            if (build.Exists && build.LinkTarget == null) root = build;
+            if (!HasManifest(root) && root.Name == "dist")
+            {
+                var children = root.EnumerateDirectories().Take(2).ToArray();
+                if (children.Length == 1 && children[0].LinkTarget == null && !children[0].Name.StartsWith('.'))
+                    root = children[0];
+            }
+            if (!HasManifest(root)) throw Error("Select a built plugin folder containing plugin.yml or a dist build.");
+        }
 
         var reader = new PackageReader();
         Visit(root, "");
@@ -158,6 +177,9 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
             if (size < 0 || size > remaining || Manifests.Contains(Path.GetFileName(path)) && size > MaxManifest)
                 throw Error("Cider plugin files exceed the size limit.");
             remaining -= (int)size;
+            // Match folder imports and discard Finder's ZIP sidecar files.
+            // Validate and count them first so they cannot bypass limits.
+            if (path.Split('/').Any(p => p.StartsWith('.') || p == "__MACOSX")) return;
             byte[] bytes = new byte[size];
             // A named pipe can present as a zero-length file. Don't open it.
             if (size != 0)
@@ -171,16 +193,30 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
 
         internal CiderPackage Finish()
         {
-            var manifests = files.Keys.Where(path => Manifests.Contains(Path.GetFileName(path))).ToArray();
-            if (manifests.Length != 1) throw Error("Choose a built Cider plugin with exactly one plugin.yml manifest.");
-            string manifest = manifests[0], prefix = manifest[..(manifest.LastIndexOf('/') + 1)];
-            if (prefix.Count(c => c == '/') > 1 || seen.Any(p => !p.StartsWith(prefix, StringComparison.Ordinal) && p + "/" != prefix))
-                throw Error("The manifest must be at the root or inside one enclosing plugin folder.");
             var taken = files.Keys.ToHashSet(Paths);
             foreach (var path in files.Keys)
                 for (int i = path.IndexOf('/'); i >= 0; i = path.IndexOf('/', i + 1))
                     if (taken.Contains(path[..i])) throw Error("A plugin path is both a file and a folder.");
-            var relative = files.ToDictionary(p => p.Key[prefix.Length..], p => p.Value, StringComparer.Ordinal);
+            var manifests = files.Keys.Where(path => Manifests.Contains(Path.GetFileName(path))).ToArray();
+            // A project ZIP can include the template's src/assets/plugin.yml
+            // alongside its compiled dist build. Import only that build.
+            var builds = manifests.Where(path => path.Split('/') is ["dist", _] or ["dist", _, _]
+                or [_, "dist", _] or [_, "dist", _, _]).ToArray();
+            if (builds.Length > 1 || builds.Length == 0 && manifests.Length != 1)
+                throw Error("Choose a built Cider plugin with exactly one main manifest.");
+            string manifest = builds.Length == 1 ? builds[0] : manifests[0];
+            string prefix = manifest[..(manifest.LastIndexOf('/') + 1)];
+            if (builds.Length == 1)
+            {
+                string project = prefix.StartsWith("dist/", StringComparison.Ordinal) ? "" : prefix[..(prefix.IndexOf('/') + 1)];
+                if (files.Keys.Any(p => !p.StartsWith(project, StringComparison.Ordinal)) ||
+                    manifests.Any(p => p != manifest && !p.StartsWith(project + "src/assets/", StringComparison.Ordinal)))
+                    throw Error("Choose a single Cider plugin build.");
+            }
+            else if (files.Keys.Any(p => !p.StartsWith(prefix, StringComparison.Ordinal)))
+                throw Error("Choose a ZIP containing one enclosing plugin folder.");
+            var relative = files.Where(p => p.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .ToDictionary(p => p.Key[prefix.Length..], p => p.Value, StringComparer.Ordinal);
             return ReadManifest(relative, manifest[prefix.Length..]);
         }
     }
@@ -213,12 +249,16 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
             string main = "plugin.js";
             if (root.ContainsKey("entry"))
             {
-                if (root["entry"] is not JsonObject entries || entries.Count != 1 ||
-                    entries.First().Value is not JsonObject item || item["type"]?.ToString() != "main")
+                if (root.ContainsKey("main")) throw Error("Choose one main JavaScript entry.");
+                if (root["entry"] is JsonValue) main = Field("entry", 512, true);
+                else if (root["entry"] is JsonObject { Count: 1 } entries &&
+                    entries.First().Value is JsonObject item && item["type"]?.ToString() == "main")
+                    main = entries.First().Key;
+                else
                     throw Error("Choose a plugin with one main JavaScript entry.");
-                main = entries.First().Key;
-                if (main.StartsWith("./", StringComparison.Ordinal)) main = main[2..];
             }
+            else if (root.ContainsKey("main")) main = Field("main", 512, true);
+            if (main.StartsWith("./", StringComparison.Ordinal)) main = main[2..];
             ValidatePath(main);
             if (!(main.EndsWith(".js", StringComparison.Ordinal) || main.EndsWith(".mjs", StringComparison.Ordinal)) ||
                 !files.TryGetValue(main, out byte[]? code) || code.Length is 0 or > MaxMain)
@@ -255,6 +295,19 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
             var children = lines[start..(i + 1)].Select(s => s.Trim()).Where(s => s != "" && !s.StartsWith('#')).ToArray();
             if (key == "entry")
             {
+                if (children.Length == 0 && value != "")
+                {
+                    if (value.StartsWith('{') && value.EndsWith('}'))
+                    {
+                        children = [value[1..^1].Trim()];
+                        value = "";
+                    }
+                    else
+                    {
+                        root[key] = Scalar(value);
+                        continue;
+                    }
+                }
                 if (value != "" || children.Length is < 1 or > 2) throw Error("Unsupported Cider entry map.");
                 var (file, inline) = Pair(children[0]);
                 string detail = inline == "" && children.Length == 2 ? children[1] :
@@ -280,7 +333,21 @@ internal sealed record CiderPackage(string Id, string Name, string Version, stri
         if (split <= 0) throw Error("Invalid Cider manifest field.");
         var key = Scalar(line[..split].Trim());
         var value = line[(split + 1)..].Trim();
-        if (!value.StartsWith('"') && !value.StartsWith('\''))
+        if (value.StartsWith('"') || value.StartsWith('\''))
+        {
+            // A # inside the quoted scalar is data, while a comment after
+            // the closing quote is not. Preserve doubled YAML apostrophes.
+            for (int i = 1; i < value.Length; ++i)
+            {
+                if (value[0] == '"' && value[i] == '\\') { ++i; continue; }
+                if (value[i] != value[0]) continue;
+                if (value[0] == '\'' && i + 1 < value.Length && value[i + 1] == '\'') { ++i; continue; }
+                if (i + 1 < value.Length && char.IsWhiteSpace(value[i + 1]) &&
+                    value[(i + 1)..].TrimStart().StartsWith('#')) value = value[..(i + 1)];
+                break;
+            }
+        }
+        else
         {
             if (value.StartsWith('#')) value = "";
             int comment = value.IndexOf(" #", StringComparison.Ordinal);

@@ -15,6 +15,8 @@ internal static class LastFmTests
         CheckSources();
         CheckListen();
         CheckApi().GetAwaiter().GetResult();
+        CheckLibreFm().GetAwaiter().GetResult();
+        CheckCommunity().GetAwaiter().GetResult();
     }
 
     private static void Check(bool ok, string reason)
@@ -90,7 +92,9 @@ internal static class LastFmTests
         Check(events is [{ StartedAt: null }], "Retroactive scrobble.");
     }
 
-    private sealed class Fixture : HttpMessageHandler
+    private const string LibreId = "6769726c69652d6d757369632d617070";
+
+    private sealed class Fixture(bool libre = false) : HttpMessageHandler
     {
         internal readonly Queue<(string Method, string Signature, string Response)> Requests = new();
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -98,16 +102,19 @@ internal static class LastFmTests
             var (method, signature, reply) = Requests.Dequeue();
             var uri = request.RequestUri!;
             bool read = method.StartsWith("auth.", StringComparison.Ordinal);
-            Check(uri.GetLeftPart(UriPartial.Path) == "https://ws.audioscrobbler.com/2.0/" &&
+            Check(uri.GetLeftPart(UriPartial.Path) == (libre ? "https://libre.fm/2.0/" : "https://ws.audioscrobbler.com/2.0/") &&
                 (read ? request.Method == HttpMethod.Get : request.Method == HttpMethod.Post && uri.Query == ""),
                 "Wrong method or endpoint.");
             string body = read ? uri.Query : await request.Content!.ReadAsStringAsync(token);
             var parameters = System.Web.HttpUtility.ParseQueryString(body);
             Check(parameters["method"] == method && parameters["api_sig"] == signature &&
                 !body.Contains(new string('b', 32)), "Wrong UTF-8 signature or leaked shared secret.");
+            if (libre)
+                Check(parameters["api_key"] == LibreId && request.Headers.Authorization == null &&
+                    !"abcd".Any(c => body.Contains(new string(c, 32))), "Last.fm credentials sent to Libre.fm.");
             if (!read)
                 Check(parameters["artist"] == Song.Artist && parameters["track"] == Song.Title &&
-                    parameters["album"] == Song.Album && parameters["sk"] == new string('d', 32) &&
+                    parameters["album"] == Song.Album && parameters["sk"] == new string(libre ? 'f' : 'd', 32) &&
                     parameters["timestamp"] == (method == "track.scrobble" ? "1700000000" : null),
                     "Wrong song or timestamp.");
             return new HttpResponseMessage(reply.Contains("<error") ? HttpStatusCode.Forbidden : HttpStatusCode.OK)
@@ -153,5 +160,110 @@ internal static class LastFmTests
         try { await api.Submit(session, new(Song, Start), default); throw new Exception("Ignored scrobble accepted."); }
         catch (LastFmError) { }
         Check(handler.Requests.Count == 0, "Missing request.");
+    }
+
+    private static async Task CheckLibreFm()
+    {
+        var handler = new Fixture(libre: true);
+        using var http = new HttpClient(handler);
+        var api = LastFmApi.LibreFm(http);
+        string request = new('e', 32), session = new('f', 32);
+        const string authorize = "8749e2a8fca7d73c215a56c74a4c0d5d";
+        const string finish = "0c16fd6766c8eaffabe9af5b07a040ea";
+        const string playing = "a469670c77e3baf1a1414d0448a89e2f";
+        const string scrobble = "c2aa4bd27e81e3e47cd86ec2ffff45ed";
+        handler.Requests.Enqueue(("auth.getToken", authorize, $"<lfm status='ok'><token>{request[..31]}</token></lfm>"));
+        try { await api.Authorize(default); throw new Exception("Short Libre.fm token accepted."); }
+        catch (LastFmError) { }
+        handler.Requests.Enqueue(("auth.getToken", authorize, $"<lfm status='ok'><token>{request}</token></lfm>"));
+        var approval = await api.Authorize(default);
+        Check(approval.AbsoluteUri == $"https://libre.fm/api/auth/?api_key={LibreId}&token={request}",
+            "Wrong Libre.fm browser authorization.");
+        // No HTTP request is queued until the approval host and key match.
+        foreach (var invalid in new[] { new UriBuilder(approval) { Host = "www.last.fm" }.Uri,
+            new Uri(approval.AbsoluteUri.Replace(LibreId, new string('a', 32))) })
+        {
+            try { await api.Finish(invalid, default); throw new Exception("Mismatched Libre.fm approval accepted."); }
+            catch (LastFmError) { }
+        }
+        handler.Requests.Enqueue(("auth.getSession", finish,
+            $"<lfm status='ok'><session><name>libre</name><key>{session}</key></session></lfm>"));
+        var account = await api.Finish(approval, default);
+        Check(account.Key == LibreId && account.Session == session && account.Username == "libre" &&
+            !account.NowPlaying && !account.Scrobble, "Libre.fm session or consent defaults lost.");
+        handler.Requests.Enqueue(("track.updateNowPlaying", playing,
+            "<lfm status='ok'><nowplaying><ignoredMessage code='0'/></nowplaying></lfm>"));
+        await api.Submit(account.Session, new(Song, null), default);
+        handler.Requests.Enqueue(("track.scrobble", scrobble,
+            "<lfm status='ok'><scrobbles accepted='1' ignored='0'/></lfm>"));
+        await api.Submit(account.Session, new(Song, Start), default);
+        handler.Requests.Enqueue(("track.scrobble", scrobble,
+            "<lfm status='ok'><scrobbles accepted='0' ignored='1'/></lfm>"));
+        try { await api.Submit(account.Session, new(Song, Start), default); throw new Exception("Ignored Libre.fm play accepted."); }
+        catch (LastFmError) { }
+        Check(handler.Requests.Count == 0, "Missing Libre.fm request.");
+    }
+
+    private sealed class MalojaFixture : HttpMessageHandler
+    {
+        internal int Calls;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Check(request.Method == HttpMethod.Post &&
+                request.RequestUri?.AbsoluteUri == "https://music.example.org/home/apis/mlj_1/newscrobble" &&
+                request.Headers.Authorization == null, "Wrong Maloja destination.");
+            var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!.AsObject();
+            Check(body.Count == 6 && (string?)body["key"] == "test-only" && (string?)body["artists"]![0] == Song.Artist &&
+                (string?)body["title"] == Song.Title && (string?)body["album"] == Song.Album &&
+                (long?)body["time"] == Start && (int?)body["length"] == 120, "Unexpected Maloja payload.");
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(++Calls == 1 ? """{"status":"success"}""" : """{"status":"error"}""")
+            };
+        }
+    }
+
+    private static async Task CheckCommunity()
+    {
+        using var libre = new CommunityScrobbler(CommunityAccount.Libre, "librefm");
+        using var maloja = new CommunityScrobbler(CommunityAccount.Maloja, "maloja");
+        Check(libre.Store.Command("store").ArgumentList.Last() == "librefm" &&
+            maloja.Store.Command("store").ArgumentList.Last() == "maloja", "Keyring scope mixed.");
+        var account = new CommunityAccount(CommunityAccount.Maloja, "https://music.example.org/home/", "test-only");
+        var json = JsonSerializer.Serialize(account);
+        Check(!account.NowPlaying && !account.Scrobble && !account.ToString().Contains(account.Token) &&
+            CommunityAccount.Parse(CommunityAccount.Maloja, json) == account, "Maloja consent or round-trip.");
+        try { CommunityAccount.Parse(CommunityAccount.Libre, json); throw new Exception("Mixed community credentials."); }
+        catch (InvalidDataException) { }
+        foreach (string bad in new[] { "file:///tmp", "http://example.org", "https://someone@example.org",
+            "https://example.org/?key=x", "https://example.org/#token", "http://localhost.example.org", "https://a\\b" })
+            Check(CommunityAccount.MalojaEndpoint(bad) == null, "Invalid Maloja destination.");
+        Check(CommunityAccount.MalojaEndpoint("http://127.0.0.1:42010") != null, "Loopback Maloja unavailable.");
+        var fixture = new MalojaFixture();
+        using var http = new HttpClient(fixture);
+        try { await account.Submit(http, new(Song, Start), default); throw new Exception("Unapproved listen."); }
+        catch (InvalidOperationException) { }
+        var sharing = account with { Scrobble = true };
+        try { await sharing.Submit(http, new(Song, null), default); throw new Exception("Unapproved live update."); }
+        catch (InvalidOperationException) { }
+        Check(fixture.Calls == 0, "Shared without consent.");
+
+        maloja.Set(sharing);
+        libre.Set(new(CommunityAccount.Libre, "test", new string('f', 32)));
+        for (int i = 0; i <= 90; i++)
+        {
+            if (i == 30) libre.Set(libre.Account! with { Scrobble = true });
+            var first = maloja.Observe(Song, true, i, 1, i * 1000, Start + i);
+            var second = libre.Observe(Song, true, i, 1, i * 1000, Start + i);
+            Check((first != null) == (i == 60) && (second != null) == (i == 90), "Unrelated consent affected a listen.");
+            if (first is { } report) await sharing.Submit(http, report, default);
+            if (second is { } other) Check(other.StartedAt == Start + 30, "Retroactive listen.");
+        }
+        try { await sharing.Submit(http, new(Song, Start), default); throw new Exception("Maloja rejection ignored."); }
+        catch (InvalidDataException) { }
+        var old = maloja.Sending;
+        maloja.Set(null);
+        Check(fixture.Calls == 2 && old.IsCancellationRequested && !libre.Sending.IsCancellationRequested,
+            "A service cancelled another account.");
     }
 }

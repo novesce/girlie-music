@@ -37,7 +37,7 @@ internal static class StudioMonitor
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
     }
 
-    private static async Task Link(string from, string to, CancellationToken token)
+    internal static async Task Link(string from, string to, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(2));
@@ -46,7 +46,7 @@ internal static class StudioMonitor
             UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true,
             ArgumentList = { from, to }
         };
-        for (int attempt = 0; attempt < 12; attempt++)
+        for (int attempt = 0; attempt < 25; attempt++)
         {
             timeout.Token.ThrowIfCancellationRequested();
             using var link = Process.Start(info) ?? throw new IOException();

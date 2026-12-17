@@ -12,7 +12,7 @@ if [[ ! -x build/managed/girlie-music ]]; then
     echo 'Missing managed build. Run ./build.sh first.' >&2
     exit 1
 fi
-for file in girlie-music.dll girlie-music.deps.json girlie-music.runtimeconfig.json Avalonia.Base.dll; do
+for file in girlie-atmos MIT-KEMAR-data.txt THIRD-PARTY-NOTICES.txt girlie-music.dll girlie-music.deps.json girlie-music.runtimeconfig.json Avalonia.Base.dll; do
     if [[ ! -s build/managed/$file ]]; then
         echo "Incomplete build. Rebuild before installing ($file is missing)." >&2
         exit 1

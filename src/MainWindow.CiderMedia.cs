@@ -45,9 +45,11 @@ internal sealed partial class MainWindow
         static double Seconds(double time) => double.IsFinite(time) ? Math.Max(0, time) : 0;
         return new JsonObject
         {
+            ["market"] = Market, ["albumId"] = id.Length == 0 ? "" : AppleView.AlbumId(song),
             ["id"] = id, ["title"] = Label("title"), ["artist"] = Label("artist"), ["album"] = Label("album"),
             ["duration"] = Seconds(duration), ["position"] = Seconds(position),
-            ["playing"] = playing, ["shuffle"] = shuffle,
+            ["live"] = isStation, ["playing"] = playing, ["shuffle"] = shuffle, ["mini"] = mini,
+            ["explicit"] = id.Length > 0 && Flag(song, "explicit"),
             ["repeat"] = repeat switch { 2 => "one", 1 => "all", _ => "none" },
             ["speed"] = isLocal ? local.Speed : apple.EffectiveSpeed, ["volume"] = volume,
             ["lyrics"] = ciderLyrics.DeepClone(), ["artwork"] = ciderArt

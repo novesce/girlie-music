@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+using System.Diagnostics;
 using GirlieMusic;
 
 internal static class AirPlayTests
@@ -23,6 +24,27 @@ internal static class AirPlayTests
         if (!AirPlay.LoadFailed("Error: \"Could not load module\"") || !AirPlay.LoadFailed("can't make browser for _raop._tcp") ||
             AirPlay.LoadFailed("sess.latency.msec should be an integer multiple of rtp.ptime"))
             throw new Exception("Distinguish module errors from harmless warnings.");
+        // Simulate a stuck pw-cli with its other pipe still open.
+        if (OperatingSystem.IsLinux())
+        {
+            foreach (bool onOutput in new[] { false, true })
+            {
+                var start = new ProcessStartInfo("/bin/sh")
+                {
+                    UseShellExecute = false, RedirectStandardInput = true, RedirectStandardError = true, RedirectStandardOutput = true,
+                    ArgumentList = { "-c", onOutput ? "echo '  error: module unavailable'; read line" :
+                        "echo '  error: module unavailable' >&2; read line" }
+                };
+                using var child = Process.Start(start) ?? throw new IOException();
+                try
+                {
+                    AirPlay.Monitor(child.StandardOutput, child.StandardError)
+                        .WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+                    if (child.HasExited) throw new Exception("The simulated discovery process should still be running.");
+                }
+                finally { if (!child.HasExited) child.Kill(); }
+            }
+        }
 
         var root = Directory.CreateTempSubdirectory("girlie-raop-");
         try

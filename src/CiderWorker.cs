@@ -67,6 +67,11 @@ internal static class CiderWorker
     [DllImport(Gtk)] private static extern void gtk_window_set_hide_on_close(nint window, int hide);
     [DllImport(Gtk)] private static extern void gtk_window_set_default_size(nint window, int width, int height);
     [DllImport(Gtk)] private static extern void gtk_window_set_child(nint window, nint widget);
+    [DllImport(Gtk)] private static extern void gtk_window_minimize(nint window);
+    [DllImport(Gtk)] private static extern int gtk_window_is_maximized(nint window);
+    [DllImport(Gtk)] private static extern void gtk_window_maximize(nint window);
+    [DllImport(Gtk)] private static extern void gtk_window_unmaximize(nint window);
+    [DllImport(Gtk)] private static extern void gtk_widget_set_visible(nint widget, int visible);
     [DllImport(Gtk)] private static extern void gtk_window_present(nint window);
     [DllImport("libglib-2.0.so.0")] private static extern int g_main_context_iteration(nint context, int block);
     [DllImport("libglib-2.0.so.0")] private static extern void g_free(nint data);
@@ -175,6 +180,13 @@ internal static class CiderWorker
                 {
                     if (next.Result is not { } line) return 0;
                     if (line == "show") gtk_window_present(window);
+                    else if (line == "hide") gtk_widget_set_visible(window, 0);
+                    else if (line == "minimize") gtk_window_minimize(window);
+                    else if (line == "maximize")
+                    {
+                        if (gtk_window_is_maximized(window) != 0) gtk_window_unmaximize(window);
+                        else gtk_window_maximize(window);
+                    }
                     else webkit_web_view_evaluate_javascript(view, "window.deliver(JSON.parse(" + JsonSerializer.Serialize(line) + "))", -1, 0, 0, 0, 0, 0);
                     next = Task.Run(Console.ReadLine);
                 }

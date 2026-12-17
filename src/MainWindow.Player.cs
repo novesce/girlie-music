@@ -73,9 +73,11 @@ internal sealed partial class MainWindow
         ReleaseLocal(); UpdatePlayback(); Toast(message);
     }
 
-    private void SelectTrack(JsonObject song) => SwitchOutput(async token =>
+    private void SelectTrack(JsonObject song, bool automatic = false) => SwitchOutput(async token =>
     {
-        ReleaseLocal(); recorded = ""; hasSession = true;
+        bool fromLocal = isLocal;
+        if (isLocal) ReleaseLocal();
+        recorded = ""; hasSession = true;
         bool preferCopy = Flag(song, "playCopy", Flag(prefs, "preferLossless"));
         song.Remove("playCopy");
         if (preferCopy && TextOf(song, "kind") != "music-video" && PlaybackSource(song) is { Length: > 0 } source)
@@ -84,6 +86,7 @@ internal sealed partial class MainWindow
             token.ThrowIfCancellationRequested();
             Toast("Lossless copy unavailable. Using Apple Music.");
         }
+        if (!fromLocal) BeginAppleMix(song, automatic);
         await apple.PlayTrack(song);
     });
 
@@ -97,6 +100,7 @@ internal sealed partial class MainWindow
 
     private async Task<bool> PlaySource(string source, JsonObject song, CancellationToken token)
     {
+        CancelMix(true);
         await apple.Stop();
         token.ThrowIfCancellationRequested();
         localInfo = song.DeepClone().AsObject();
@@ -116,8 +120,9 @@ internal sealed partial class MainWindow
         finally { openingSource = false; UpdatePlayback(); }
     }
 
-    private void PlayLocal(JsonObject info) => SwitchOutput(async token =>
+    private void PlayLocal(JsonObject info, bool automatic = false) => SwitchOutput(async token =>
     {
+        if (CrossLocal(info, automatic)) return;
         await apple.Stop();
         token.ThrowIfCancellationRequested();
         ReleaseLocal(); hasSession = false; Send("reset");
@@ -127,8 +132,11 @@ internal sealed partial class MainWindow
     });
     private void ReleaseLocal()
     {
+        CancelMix(true);
         if (!isLocal) return;
         local.Stop();
+        immersiveTrack?.Dispose();
+        immersiveTrack = null;
         lossless?.Dispose();
         lossless = null;
         localInfo = new();
@@ -143,6 +151,7 @@ internal sealed partial class MainWindow
     {
         if (index < 0 || index >= list.Count) return;
         if (TextOf(list[index], "id") == "") { Toast("This song has no catalog match."); return; }
+        mixPlaylist = page == "Playlist" || (IsCloudPage && !appleView.Root && appleView.Tab == "playlists");
         int start = Math.Clamp(index, 0, Math.Max(0, list.Count - 1000));
         Send("select", new { tracks = list.Skip(start).Take(1000), index = index - start });
     }
@@ -154,6 +163,7 @@ internal sealed partial class MainWindow
     private void Toggle()
     {
         LeaveRoom();
+        CancelMix();
         if (openingSource || isLocal && local.Loading) Stop();
         else if (isLocal) local.Toggle();
         else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
@@ -170,6 +180,7 @@ internal sealed partial class MainWindow
     private void Pause()
     {
         LeaveRoom();
+        CancelMix();
         if (openingSource || isLocal && local.Loading) { Stop(); return; }
         if (isLocal) local.Pause();
         else Run(apple.Pause());
@@ -187,11 +198,12 @@ internal sealed partial class MainWindow
     private void Seek(double value)
     {
         LeaveRoom();
+        CancelMix();
         value = Math.Clamp(value, 0, Math.Max(duration, 0));
         if (isLocal) local.Seek(value);
         else Run(apple.Seek(value));
     }
-    private void Advance(bool back = false, bool ended = false)
+    private void Advance(bool back = false, bool ended = false, bool overlapOnly = false)
     {
         if (ended && following != null) return;
         LeaveRoom();
@@ -199,6 +211,12 @@ internal sealed partial class MainWindow
         if (isStation) { Toast("Choose a station in Radio to change channels."); return; }
         if (back && position > 4) { Seek(0); return; }
         if (lossless != null && ended && repeat == 2) { lossless.Play(local); return; }
+        if (immersiveTrack != null)
+        {
+            if (ended && repeat == 2) local.Play(immersiveTrack.FileUrl);
+            else if (back) Seek(0);
+            return;
+        }
         if (direct)
         {
             if (back) Seek(0);
@@ -213,7 +231,8 @@ internal sealed partial class MainWindow
             int index = downloads.FindIndex(t => TextOf(t, "url") == TextOf(localInfo, "url")), n = downloads.Count;
             if (index < 0 || ended && repeat == 0 && index == n - 1) return;
             int next = (index + (back ? -1 : shuffle && n > 1 ? Random.Shared.Next(1, n) : 1) + n) % n;
-            if (next == index) local.Play(TextOf(localInfo, "url")); else PlayDownload(next);
+            if (next == index) local.Play(TextOf(localInfo, "url"));
+            else PlayDownload(next, ended, overlapOnly);
             return;
         }
         var queued = db["queue"] is JsonArray { Count: > 0 };
@@ -250,6 +269,8 @@ internal sealed partial class MainWindow
         if (volume > 0) lastVolume = volume;
         if (Flag(prefs, "rememberVolume", true)) prefs["level"] = volume;
         local.Volume = apple.Volume = volume;
+        if (outgoing != null) outgoing.Volume = volume;
+        if (volume == 0 || !isLocal) CancelMix();
         if (volumeBar != null)
         {
             volumeUpdating = true;
@@ -293,6 +314,7 @@ internal sealed partial class MainWindow
     private void UpdatePlayback()
     {
         if (closing || play == null) return;
+        RefreshScene();
         if (radioDeck != isStation) BuildDeck();
         var song = nowPlaying;
         var id = TextOf(song, "id"); var title = TextOf(song, "title");
@@ -309,6 +331,7 @@ internal sealed partial class MainWindow
         var key = $"{id}/{title}/{TextOf(song, "artist")}/{TextOf(song, "artwork")}/{label}/{playing}/{TextOf(current, "stationId")}";
         if (deckId != key)
         {
+            GlassArtwork(TextOf(song, "artwork"));
             deckId = key; Title = title.Length > 0 ? title + " · Girlie Music" : "Girlie Music";
             var name = Txt(title.Length > 0 ? title : "nothing playing", mini ? 16 : 18);
             name.LetterSpacing = -.4;
@@ -484,5 +507,9 @@ internal sealed partial class MainWindow
         footer.BorderBrush = OverlayInk(0x24); footer.BorderThickness = new(0, 1, 0, 0);
         var columns = radioDeck ? (mini ? "*,Auto,Auto" : "36*,28*,36*") : (mini ? "1*,1.25*,Auto" : "30*,40*,30*");
         footer.Child = Line(columns, now, transport, tools);
+        footer.Margin = GlassEnabled && !mini ? new Thickness(12, 9, 12, 12) : new Thickness(0);
+        footer.CornerRadius = new(GlassEnabled ? mini ? 19 : 28 : 0);
+        if (GlassEnabled) footer.BorderThickness = new(0);
+        RefreshGlass();
     }
 }

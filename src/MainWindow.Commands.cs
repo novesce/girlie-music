@@ -74,6 +74,8 @@ internal sealed partial class MainWindow
             case "settings": Navigate("Preferences"); break;
             case "toggle": Toggle(); break;
             case "tools": OpenTools(); break;
+            case "atmos": OpenAtmos(); break;
+            case "mix": OpenMix(); break;
             case "studio": OpenStudio(); break;
             case "lyricEditor": OpenLyricEditor(); break;
             case "immersive": OpenImmersiveLyrics(); break;

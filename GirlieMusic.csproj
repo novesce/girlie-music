@@ -9,12 +9,14 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <OptimizationPreference>Speed</OptimizationPreference>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="3" />
     <Compile Include="src/*.cs" />
     <EmbeddedResource Include="src/Apple/*.js" />
     <EmbeddedResource Include="src/Cider/*.js" />
+    <EmbeddedResource Include="decoder/assets/kemar-7.1.4.f32le" LogicalName="GirlieMusic.Kemar" />
     <EmbeddedResource Include="assets/girlie-music.png" />
     <EmbeddedResource Include="assets/plugins/*.json" />
     <PackageReference Include="Sharpcaster" Version="3.0.0" />

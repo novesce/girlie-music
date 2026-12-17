@@ -1,9 +1,17 @@
 using GirlieMusic;
+
+if (args is ["--check-cider", _, ..])
+{
+    foreach (var archive in args.Skip(1)) await CiderSmoke.Check(archive);
+    return;
+}
+
 LibraryTests.Run();
 FavoriteSongsTests.Run();
 ImpulseResponseTests.Run();
 PlayerOutputTests.Run();
 ThemeTests.Run();
+GlassTests.Run();
 AppleCollectionTests.Run();
 AppleCredentialsTests.Run();
 AppleConsentTests.Run().GetAwaiter().GetResult();
@@ -11,7 +19,13 @@ AppleApiTests.Run().GetAwaiter().GetResult();
 AppleSessionTests.Run().GetAwaiter().GetResult();
 RoomTests.Run().GetAwaiter().GetResult();
 StudioTests.Run();
+AutoMixTests.Run();
+HeadphoneSceneTests.Run();
 ListeningTests.Run();
+CommunityLyricsTests.Run();
+AtmosTrackTests.Run().GetAwaiter().GetResult();
+VariantTests.Run().GetAwaiter().GetResult();
+PluginItemTests.Run().GetAwaiter().GetResult();
 LastFmTests.Run();
 PluginTests.Run();
 CiderPackageTests.Run();

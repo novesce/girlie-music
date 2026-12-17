@@ -15,6 +15,57 @@ internal static class LyricDraft
 
     private static string Prefix(int ms) => $"[{Clock(ms)}] ";
 
+    // Spread missing cues between the user's taps, using song boundaries
+    // only for an untimed intro or tail. Never move an existing timestamp.
+    internal static string FillTimes(string text, double duration)
+    {
+        CheckSize(text);
+        var rows = text.ReplaceLineEndings("\n").Split('\n');
+        var pending = new List<int>();
+        int? anchor = null;
+        bool changed = false;
+        void Fill(int end)
+        {
+            if (pending.Count == 0) return;
+            int start = anchor ?? 0;
+            int intervals = pending.Count + (anchor.HasValue ? 1 : 0);
+            if (end - start < intervals)
+                throw new InvalidDataException("Leave more time between the surrounding cues.");
+            for (int n = 0; n < pending.Count; n++)
+            {
+                int index = pending[n];
+                int ms = start + (int)((long)(end - start) * (n + (anchor.HasValue ? 1 : 0)) / intervals);
+                rows[index] = Prefix(ms) + rows[index].Trim();
+            }
+            pending.Clear();
+            changed = true;
+        }
+        for (int i = 0; i < rows.Length; i++)
+        {
+            string line = rows[i].Trim();
+            if (line == "") continue;
+            if (LyricLine.Stamp.Match(line) is { Success: true } stamp)
+            {
+                int time = LyricLine.Time(stamp);
+                Fill(time);
+                anchor = time;
+            }
+            else if (line.StartsWith('[') && line.Length > 1 && char.IsAsciiDigit(line[1]))
+                throw new InvalidDataException($"Check the timestamp on line {i + 1}.");
+            else pending.Add(i);
+        }
+        if (pending.Count > 0)
+        {
+            if (!double.IsFinite(duration) || duration <= 0 || duration * 1000 > MaxTime)
+                throw new InvalidDataException("Set the last cue or wait for the song length.");
+            Fill((int)Math.Round(duration * 1000));
+        }
+        if (!changed) throw new InvalidDataException("Add at least one line without a time first.");
+        string result = string.Join('\n', rows);
+        _ = Encode(result);
+        return result;
+    }
+
     internal static string FromLines(LyricLine[] lines) =>
         string.Join('\n', lines.Select(l => Prefix(l.Milliseconds) + l.Text.Replace(LyricLine.Separator, Divider)));
 

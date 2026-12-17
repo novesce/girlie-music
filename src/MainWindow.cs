@@ -18,7 +18,7 @@ internal sealed partial class MainWindow : Window
     private readonly Client client;
     private readonly DesktopMedia media;
     private readonly ApplePlayer apple = new();
-    private readonly LocalPlayer local;
+    private LocalPlayer local;
     private readonly JsonObject prefs = Settings.Read();
     private JsonObject db = new();
     private readonly Border frame = new(), body = new(), rail = new(), top = new(), content = new(), footer = new();
@@ -78,7 +78,8 @@ internal sealed partial class MainWindow : Window
         foreach (var item in shell.Children) item.VerticalAlignment = VerticalAlignment.Stretch;
         body.Child = Rows("Auto,*", top, shell);
         content.ClipToBounds = true;
-        frame.Child = Rows("*,Auto", body, footer);
+        frame.Child = new Grid { Children = { glassScene, Rows("*,Auto", body, footer) } };
+        InitGlass();
         canvas.Child = new Grid { Children = { frame, overlay, banner } };
         Content = canvas;
         overlay.PointerPressed += (_, e) => { if (e.Source == overlay) CloseDialog(); };
@@ -88,12 +89,9 @@ internal sealed partial class MainWindow : Window
         {
             if (!closing && !token.IsCancellationRequested) Reply(topic, JsonNode.Parse(json) as JsonObject ?? new(), error);
         }));
-        local = new LocalPlayer(() => Dispatcher.UIThread.Post(() =>
-            {
-                if (isLocal && !closing && !loading && !playing && lossless?.Failed != true) Advance(false, true);
-            }),
-            message => Dispatcher.UIThread.Post(() => LocalFailure(message)));
-        spatial = new SpatialOutput(local.SetSpatialSink, SpatialLost);
+        local = CreateDeck();
+        spatial = new SpatialOutput(RouteLocal, SpatialLost, NeedsGraph);
+        spatialChanged += RefreshScene;
         media = new DesktopMedia((action, value) => Dispatcher.UIThread.Post(() => MediaCommand(action, value)));
         apple.Changed += PlayerChanged;
         apple.Issue += Toast;
@@ -119,11 +117,12 @@ internal sealed partial class MainWindow : Window
             TickLastFm();
             TickCider();
             TickLoop(now);
+            TickMix(now);
         };
         volume = Flag(prefs, "rememberVolume", true) ? Math.Clamp(Num(prefs, "level", 0.7), 0, 1) : .7;
         if (volume > 0) lastVolume = volume;
         ConfigurePlayer();
-        bool offlineStart = args.Contains("--downloads"), signIn = args.Contains("--sign-in");
+        bool offlineStart = args.Contains("--downloads") || args.Contains("--atmos"), signIn = args.Contains("--sign-in");
         bool favoritesStart = args.Contains("--favorites");
         page = offlineStart ? "Downloads" : signIn || args.Contains("--library") ? "Apple Music" :
             favoritesStart ? "Girlie favorites" : args.Contains("--videos") ? "Videos" : "Discover";
@@ -140,13 +139,16 @@ internal sealed partial class MainWindow : Window
             InitializeTray();
             Repaint();
             Run(RestoreApi());
-            if (args.Contains("--gecko")) Dispatcher.UIThread.Post(OpenGecko);
+            if (args.Contains("--atmos")) Dispatcher.UIThread.Post(() => OpenAtmos(args is ["--atmos", var path] && Path.IsPathFullyQualified(path) ? path : null));
+            else if (args.Contains("--mix")) Dispatcher.UIThread.Post(OpenMix);
+            else if (args.Contains("--gecko")) Dispatcher.UIThread.Post(OpenGecko);
             else if (args.Contains("--api-setup")) Dispatcher.UIThread.Post(OpenApiSetup);
             else if (args.Contains("--tools")) Dispatcher.UIThread.Post(OpenTools);
             Send("library"); RefreshDownloads();
             ReloadSources();
             pulse.Start();
             if (TextOf(prefs, "impulse") is { Length: > 0 } ir) SelectImpulse(ir);
+            if (NeedsGraph(RenderOutput)) Run(ChangeMix(true));
         };
         Closing += Shutdown;
     }
@@ -157,6 +159,7 @@ internal sealed partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        RefreshGlass();
         CloseLastFm();
         var pluginWrites = StopCider();
         StopAirPlay();
@@ -217,6 +220,7 @@ internal sealed partial class MainWindow : Window
         if (smart != null) prefs["smartPlaylists"] = smart;
         if (folder != null) prefs["folder"] = folder;
         prefs["manifest"] = manifest;
+        if (spatial.Mix != null) Run(ChangeMix(false));
         SelectImpulse("");
         volume = .7; shuffle = false; repeat = 0; ApplySettings();
     }
@@ -250,9 +254,9 @@ internal sealed partial class MainWindow : Window
             db = data; Sidebar(); UpdateSongButtons();
             if (FavoritePage || page is "Playlist" or "History" or "Queue") RefreshPage();
         }
-        if (topic == "playTrack")
+        if (topic is "playTrack" or "playNext")
         {
-            SelectTrack(data);
+            SelectTrack(data, topic == "playNext");
         }
     }
     private bool ShowsCharts => page is "Discover" or "Top 50" || page == "Videos" && query == "";

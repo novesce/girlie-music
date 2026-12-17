@@ -15,10 +15,11 @@ internal sealed partial class MainWindow
     private void SpatialLost()
     {
         if (closing) return;
+        (MixSettings.From(prefs) with { Enabled = false }).Save(prefs);
         prefs["impulse"] = "";
         SaveSettings();
         spatialChanged?.Invoke();
-        Toast("The spatial filter stopped. Playback has returned to the normal output.");
+        Toast("The audio filter stopped. Playback has returned to the normal output.");
     }
 
     private async void SelectImpulse(string name)
@@ -74,7 +75,9 @@ internal sealed partial class MainWindow
             if (updating || spatialBusy || choices.SelectedIndex < 0) return;
             SelectImpulse(choices.SelectedIndex == 0 ? "" : files[choices.SelectedIndex - 1]);
         };
-        var card = PreferenceCard("spatial effects", "sound", choices, Row(8, browse, off), note);
+        var card = PreferenceCard("spatial effects", "sound", choices, Row(8, browse, off), note,
+            Btn("Apple stereo headphone effect", OpenMix, "sound"),
+            Btn("Play local Atmos", () => OpenAtmos(), "play"));
         card.Loaded += (_, _) => { spatialChanged += Refresh; Refresh(); };
         card.Unloaded += (_, _) => spatialChanged -= Refresh;
         return card;

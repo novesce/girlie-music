@@ -122,6 +122,13 @@ internal sealed class LastFmError(int code) : Exception(code switch
 
 internal sealed class LastFmApi(HttpClient client, string key, string secret)
 {
+    // GNU FM accepts an application identifier without a registered API
+    // secret. This factory never receives the user's Last.fm credentials.
+    private const string LibreId = "6769726c69652d6d757369632d617070";
+    private bool libre;
+    internal static LastFmApi LibreFm(HttpClient http) => new(http, LibreId, LibreId) { libre = true };
+    private string Approval => libre ? "https://libre.fm/api/auth/" : "https://www.last.fm/api/auth/";
+
     internal static bool Valid(string? value) => value is { Length: 32 } && value.All(char.IsAsciiLetterOrDigit);
 
     // https://www.last.fm/api/desktopauth requires this exact UTF-8 MD5 signature.
@@ -132,7 +139,7 @@ internal sealed class LastFmApi(HttpClient client, string key, string secret)
         fields["api_key"] = key;
         var data = string.Concat(fields.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + p.Value));
         fields["api_sig"] = Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(data + secret)));
-        const string endpoint = "https://ws.audioscrobbler.com/2.0/";
+        var endpoint = libre ? "https://libre.fm/2.0/" : "https://ws.audioscrobbler.com/2.0/";
         using var form = new FormUrlEncodedContent(fields);
         using var request = method.StartsWith("auth.", StringComparison.Ordinal)
             ? new HttpRequestMessage(HttpMethod.Get, endpoint + "?" + await form.ReadAsStringAsync(token))
@@ -152,11 +159,13 @@ internal sealed class LastFmApi(HttpClient client, string key, string secret)
         var xml = await Call("auth.getToken", new(), token);
         var request = (string?)xml.Element("token");
         if (!Valid(request)) throw new LastFmError(0);
-        return new($"https://www.last.fm/api/auth/?api_key={key}&token={request}");
+        return new($"{Approval}?api_key={key}&token={request}");
     }
 
     internal async Task<LastFmAccount> Finish(Uri approval, CancellationToken token)
     {
+        if (!approval.IsAbsoluteUri || approval.GetLeftPart(UriPartial.Path) != Approval ||
+            System.Web.HttpUtility.ParseQueryString(approval.Query)["api_key"] != key) throw new LastFmError(15);
         var request = System.Web.HttpUtility.ParseQueryString(approval.Query)["token"];
         if (!Valid(request)) throw new LastFmError(15);
         var xml = await Call("auth.getSession", new() { ["token"] = request! }, token);

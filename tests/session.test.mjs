@@ -172,3 +172,108 @@ test('reject a foreign origin, frames, unsigned sessions, stale results and raw 
     kit.reply = {data:{data:Array(51).fill({})}};
     assert.deepEqual(await send('GET',library+'/songs'+page),{ok:false,status:502});
 });
+
+test('catalog formats use one exact song and return only known audio variants', async () => {
+    const {kit, calls, send} = fixture();
+    const route = '/v1/catalog/th/songs';
+    const path = route + '?ids=11&extend=audioVariants';
+    for (const args of [['POST',path], ['DELETE',path], ['GET',path,'{}'], ['GET',path + '&ids=12'],
+        ['GET',path.replace('11','11,12')], ['GET',path.replace('11','01')],
+        ['GET',path.replace('/th/','/us/')], ['GET',path + ',inFavorites']])
+        assert.deepEqual(await send(...args), {ok:false,status:400});
+    assert.equal(calls.length,0);
+
+    const attributes = {inFavorites:true, title:'secret', audioVariants:[
+        'lossless','unknown','dolby-atmos','lossless',{private:'secret'},'hi-res-lossless','dolby-audio','lossy-stereo']};
+    const row = {type:'songs',id:'11',attributes,relationships:{secret:'secret'}};
+    kit.reply = {data:{data:[row]}};
+    const audioVariants = ['dolby-atmos','dolby-audio','hi-res-lossless','lossless','lossy-stereo'];
+    assert.deepEqual(await send('GET',path),{ok:true,data:{data:[{type:'songs',id:'11',attributes:{audioVariants}}]}});
+    assert.deepEqual(calls,[{route, params:{ids:'11',extend:'audioVariants'},options:{fetchOptions:{method:'GET',cache:'no-store'}}}]);
+    for (const data of [{data:[{...row,id:'12'}]}, {data:[{...row,type:'albums'}]}, {data:[row,row]},
+        {data:[row],next:'?offset=1'}, {data:[{...row,attributes:{audioVariants:'lossless'}}]}]) {
+        kit.reply = {data};
+        assert.deepEqual(await send('GET',path),{ok:false,status:502});
+    }
+    kit.reply = () => { kit.storefrontId = 'jp'; return {data:{data:[row]}}; };
+    assert.deepEqual(await send('GET',path),{ok:false,status:401});
+});
+
+test('single catalog items expose only bounded public details in the current storefront', async () => {
+    const {kit, calls, send} = fixture();
+    const base = '/v1/catalog/th/';
+    const attributes = {
+        name:'  ดวงจันทร์  ', albumName:'Sky', artistName:'Artist', durationInMillis:123000,
+        upc:'012345678905', isrc:'USAB12300001', inFavorites:true, playParams:{secret:'secret'},
+        url:'https://music.apple.com/us/song/11?secret', artwork:{url:'private'}
+    };
+    for (const [type, fields] of [
+        ['albums',{artistName:'Artist',upc:'012345678905'}],
+        ['songs',{albumName:'Sky',artistName:'Artist',durationInMillis:123000,isrc:'USAB12300001'}],
+        ['artists',{}]
+    ]) {
+        const route = base + type + '/11';
+        kit.reply = {data:{data:[{type, id:'11', attributes, relationships:{library:'secret'}}], meta:{account:'private'}}};
+        const expected = {name:'ดวงจันทร์',url:'https://music.apple.com/th/' + type.slice(0,-1) + '/11', ...fields};
+        assert.deepEqual(await send('GET',route), {ok:true,data:{data:[{type,id:'11',attributes:expected}]}});
+        assert.deepEqual(calls.at(-1), {route,params:{},options:{fetchOptions:{method:'GET',cache:'no-store'}}});
+    }
+
+    const route = base + 'songs/11';
+    const row = {type:'songs',id:'11',attributes:{...attributes,artistName:'x'.repeat(513),
+        albumName:'control\u202e',durationInMillis:1.5,isrc:'invalid'}};
+    kit.reply = {data:{data:[row]}};
+    assert.deepEqual((await send('GET',route)).data.data[0].attributes,
+        {name:'ดวงจันทร์',url:'https://music.apple.com/th/song/11'});
+    for (const data of [{data:[]},{data:[row,row]},{data:[{...row,id:'12'}]},{data:[{...row,type:'albums'}]},
+        {data:[{...row,attributes:{name:'invalid\nname'}}]},{data:[{...row,attributes:[]}]},
+        {data:[row],next:'?offset=1'}]) {
+        kit.reply = {data};
+        assert.deepEqual(await send('GET',route), {ok:false,status:502});
+    }
+    kit.reply = () => { kit.storefrontId = 'us'; return {data:{data:[row]}}; };
+    assert.deepEqual(await send('GET',route), {ok:false,status:401});
+});
+
+test('catalog detail requests cannot extend the query, switch storefronts or access library routes', async () => {
+    const {send, calls} = fixture();
+    const base = '/v1/catalog/th/';
+    const song = base + 'songs/11';
+    for (const args of [['POST',song,'{}'],['DELETE',song],['GET',song,'{}'],['GET',song + '?include=library'],
+        ['GET',song.replace('/th/','/jp/')],['GET',song + '/'],['GET',base + 'songs/1,2'],
+        ['GET',base + 'albums/01'],['GET',base + 'artists/i.abc'],['GET',base + 'songs/0'],
+        ['GET',base + 'songs/123456789012345678901'],['GET',base + 'playlists/11'],
+        ['GET',base + 'songs/11%2flibrary'],['GET',base + 'library-songs/11']])
+        assert.deepEqual(await send(...args), {ok:false,status:400});
+    assert.equal(calls.length,0);
+});
+
+test('artist album lookup returns only one fixed page of public album fields', async () => {
+    const {send, calls, kit} = fixture();
+    const route = '/v1/catalog/th/artists/1244878938/albums';
+    const path = route + '?limit=25&offset=0';
+    for (const args of [['POST',path,'{}'], ['GET',path,'{}'], ['GET',path + '&extend=editorialNotes'],
+        ['GET',path.replace('/th/','/jp/')], ['GET',path.replace('1244878938','r.123')],
+        ['GET',path.replace('1244878938','01')], ['GET',path.replace('offset=0','offset=25')]])
+        assert.deepEqual(await send(...args), {ok:false,status:400});
+    assert.equal(calls.length, 0);
+    const row = {type:'albums',id:'42',attributes:{name:'A', artistName:'Singer', upc:'012345678905',
+        editorialNotes:{standard:'private'}, inFavorites:true, url:'https://invalid.example/secret'},
+        relationships:{catalog:'private'}};
+    const second = {type:'albums',id:'8',attributes:{name:'B',upc:'bad'}};
+    kit.reply = {data:{data:[row,second],next:'https://invalid.example/secret?offset=25',meta:{private:true}}};
+    assert.deepEqual(await send('GET',path), {ok:true, data:{data:[
+        {type:'albums',id:'42',attributes:{name:'A',artistName:'Singer',upc:'012345678905',url:'https://music.apple.com/th/album/42'}},
+        {type:'albums',id:'8',attributes:{name:'B',url:'https://music.apple.com/th/album/8'}}
+    ]}});
+    assert.deepEqual(calls,[{route,params:{limit:'25',offset:'0'},options:{fetchOptions:{method:'GET',cache:'no-store'}}}]);
+    for (const data of [[row,{...row,id:'l.1'}], [{...row,type:'library-albums'}],
+        [{...row,attributes:{}}], Array(26).fill(row)]) {
+        kit.reply = {data:{data}};
+        assert.deepEqual(await send('GET',path), {ok:false,status:502});
+    }
+    kit.reply = {data:{data:[]}};
+    assert.deepEqual(await send('GET',path), {ok:true,data:{data:[]}});
+    kit.reply = () => { kit.storefrontId = 'jp'; return {data:{data:[row]}}; };
+    assert.deepEqual(await send('GET',path), {ok:false,status:401});
+});

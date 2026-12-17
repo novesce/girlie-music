@@ -13,12 +13,17 @@
     const favorites = '/v1/me/favorites';
     const storefront = '/v1/me/storefront';
     const flags = /^\/v1\/catalog\/[a-z]{2}\/songs$/.test(route);
+    const variants = flags && /^ids=[1-9][0-9]{0,19}&extend=audioVariants$/.test(query);
+    const detail = /^\/v1\/catalog\/([a-z]{2})\/(songs|albums|artists)\/([1-9][0-9]{0,19})$/.exec(route);
+    const artistAlbums = query === 'limit=25&offset=0' &&
+        /^\/v1\/catalog\/([a-z]{2})\/artists\/[1-9][0-9]{0,19}\/albums$/.exec(route);
     const membership = /^\/v1\/catalog\/[a-z]{2}\/(songs|albums|music-videos)\/[1-9][0-9]{0,19}\/library$/.test(route);
     // Match the exact routes emitted by AppleApi. Reject unknown query fields,
     // duplicate IDs in writes, unrelated operations and untrusted next URLs.
     function readable() {
-        if (route === storefront || membership) return !query;
-        if (flags) return /^ids=[1-9][0-9]{0,19}(,[1-9][0-9]{0,19}){0,49}&extend=inFavorites$/.test(query);
+        if (artistAlbums) return true;
+        if (route === storefront || membership || detail) return !query;
+        if (flags) return variants || /^ids=[1-9][0-9]{0,19}(,[1-9][0-9]{0,19}){0,49}&extend=inFavorites$/.test(query);
         if (/^\/v1\/catalog\/[a-z]{2}\/stations$/.test(route))
             return query === 'filter%5Bfeatured%5D=apple-music-live-radio';
         if (route === playlists && /^limit=100&offset=[0-9]{1,10}(&l=en-US)?$/.test(query)) return true;
@@ -112,6 +117,9 @@
         const current = () => kit?.isAuthorized === true && kit === globalThis.MusicKit?.getInstance?.() &&
             kit.storefrontId === country;
         if (!current()) return fail(401);
+        if (variants && route !== '/v1/catalog/' + country + '/songs') return fail(400);
+        const publicRegion = detail?.[1] || artistAlbums?.[1];
+        if (publicRegion && publicRegion !== country) return fail(400);
         // MusicKit v3 takes URL parameters separately from fetch options.
         // Never retry a mutation or follow an arbitrary response link.
         const result = await kit.api.music(route, params, {fetchOptions});
@@ -122,6 +130,49 @@
         if (method !== 'GET' && route !== playlists)
             return status >= 200 && status < 300 ? {ok:true, data:{}} : fail(502);
         if (!Array.isArray(page?.data) || page.data.length > Number(params.limit ?? 100)) return fail(502);
+        function publicItem(row) {
+            const type = detail ? detail[2] : 'albums';
+            const id = row?.id, a = row?.attributes;
+            if (row?.type !== type || typeof id !== 'string' || !number.test(id) || (detail && id !== detail[3]) ||
+                !a || typeof a !== 'object' || Array.isArray(a)) return null;
+            const attributes = {url:location.origin + '/' + country + '/' + type.slice(0, -1) + '/' + id};
+            function text(key) {
+                const s = a[key];
+                if (typeof s === 'string' && s.length <= 512 && s.trim() &&
+                    !/[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(s)) attributes[key] = s.trim();
+            }
+            text('name');
+            if (!attributes.name) return null;
+            if (type !== 'artists') text('artistName');
+            if (type === 'albums' && typeof a.upc === 'string' && /^[0-9]{8,14}$/.test(a.upc))
+                attributes.upc = a.upc;
+            if (type === 'songs') {
+                text('albumName');
+                if (Number.isInteger(a.durationInMillis) && a.durationInMillis > 0 && a.durationInMillis <= 86400000)
+                    attributes.durationInMillis = a.durationInMillis;
+                if (typeof a.isrc === 'string' && /^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(a.isrc))
+                    attributes.isrc = a.isrc;
+            }
+            return {type, id, attributes};
+        }
+        if (publicRegion) {
+            // Public plugin reads exclude the library projection and any pagination.
+            if (detail && (page.next != null || page.data.length !== 1)) return fail(502);
+            const rows = Array.from(page.data, publicItem);
+            if (rows.includes(null)) return fail(502);
+            return {ok:true, data:{data:rows}};
+        }
+        if (variants) {
+            if (page.next != null || page.data.length > 1) return fail(502);
+            if (!page.data.length) return {ok:true, data:{data:[]}};
+            const row = page.data[0];
+            if (row?.type !== 'songs' || row.id !== params.ids) return fail(502);
+            const values = row.attributes?.audioVariants ?? [];
+            if (!Array.isArray(values) || values.length > 32) return fail(502);
+            const audioVariants = ['dolby-atmos','dolby-audio','hi-res-lossless','lossless','lossy-stereo']
+                .filter(key => values.includes(key));
+            return {ok:true, data:{data:[{type:'songs', id:params.ids, attributes:{audioVariants}}]}};
+        }
         if (route === storefront) {
             const region = page.data[0]?.id;
             if (page.data.length !== 1 || typeof region !== 'string' || !/^[a-z]{2}$/.test(region)) return fail(502);

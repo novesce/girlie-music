@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+using System.Numerics;
+
+namespace GirlieMusic;
+
+// Managed adaptation of the SDR rounded-surface pipeline described by
+// SaMaili/liquid-glass-renderer. The caller supplies BGRA pixels from this
+// app only. A reduced backdrop and two blur levels keep the cost independent
+// of the physical display resolution. No GPU readback or frame timer.
+internal sealed class LiquidGlass
+{
+    private readonly int width, height;
+    private readonly Vector3[] sharp, frost;
+
+    internal LiquidGlass(int width, int height, uint[] pixels)
+    {
+        if (width < 2 || height < 2 || width > 1024 || height > 1024 || pixels.Length != width * height)
+            throw new ArgumentException("Invalid glass backdrop.");
+        this.width = width;
+        this.height = height;
+        sharp = Array.ConvertAll(pixels, Rgb);
+        frost = new Vector3[sharp.Length];
+        var scratch = new Vector3[sharp.Length];
+        // Two separable boxes approximate a Gaussian. Extend edge pixels
+        // rather than importing a dark fringe from outside the window.
+        for (int i = 0; i < 2; i++)
+        {
+            Blur(i == 0 ? sharp : frost, scratch, width, height, 1, width);
+            Blur(scratch, frost, height, width, width, 1);
+        }
+    }
+
+    private static void Blur(Vector3[] from, Vector3[] to, int count, int rows, int dx, int dy)
+    {
+        const int radius = 4;
+        for (int y = 0; y < rows; y++)
+        {
+            var sum = Vector3.Zero;
+            int start = y * dy;
+            for (int i = -radius; i <= radius; i++) sum += from[start + Math.Clamp(i, 0, count - 1) * dx];
+            for (int i = 0; i < count; i++)
+            {
+                to[start + i * dx] = sum / (2 * radius + 1);
+                sum += from[start + Math.Min(i + radius + 1, count - 1) * dx]
+                     - from[start + Math.Max(0, i - radius) * dx];
+            }
+        }
+    }
+
+    private static Vector3 Rgb(uint pixel) => new((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255);
+    private static uint Pack(Vector3 color, byte alpha = 255)
+    {
+        var c = Vector3.Clamp(color + new Vector3(.5f), Vector3.Zero, new Vector3(255));
+        return (uint)alpha << 24 | (uint)c.X << 16 | (uint)c.Y << 8 | (uint)c.Z;
+    }
+
+    private Vector3 Read(Vector3[] pixels, Vector2 uv)
+    {
+        float x = Math.Clamp(uv.X, 0, width - 1), y = Math.Clamp(uv.Y, 0, height - 1);
+        int ix = Math.Min((int)x, width - 2), iy = Math.Min((int)y, height - 2);
+        int k = iy * width + ix;
+        return Vector3.Lerp(Vector3.Lerp(pixels[k], pixels[k + 1], x - ix),
+            Vector3.Lerp(pixels[k + width], pixels[k + width + 1], x - ix), y - iy);
+    }
+
+    // Keep a dim, continuous wash behind the controls. A cover is optional.
+    // The procedural light bands give the lenses detail even when offline.
+    internal static uint[] Backdrop(int w, int h, uint background, uint accent, uint[]? art, float amount)
+    {
+        var ink = Rgb(background);
+        var rose = Rgb(accent);
+        var cool = new Vector3(rose.Z, rose.Y, rose.X);
+        var field = new uint[checked(w * h)];
+        for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            float u = (float)x / w, v = (float)y / h;
+            float curve = .28f * MathF.Sin(u * 5.2f - v * 2.5f);
+            float band = MathF.Abs(v - .77f - curve);
+            float glow = MathF.Exp(-band * 12) + .42f * MathF.Exp(-30 * MathF.Abs(u - .16f + curve));
+            var hue = Vector3.Lerp(rose, cool, .5f - .5f * MathF.Cos(7 * u + 3 * v));
+            if (art is { Length: 4096 })
+            {
+                var cover = Rgb(art[(int)(v * 63) * 64 + (int)(u * 63)]);
+                hue = Vector3.Lerp(hue, cover, .68f);
+            }
+            float edge = Math.Clamp(1.15f - 3 * u + .5f * v, 0, 1);
+            field[y * w + x] = Pack(Vector3.Lerp(ink, hue, amount * (.04f + .16f * edge + .23f * glow)));
+        }
+        return field;
+    }
+
+    internal readonly record struct Surface(int Width, int Height, float Radius, Vector2 Origin,
+        Vector2 Extent, uint Tint, float Strength, bool Light);
+
+    internal uint[] Render(Surface face, CancellationToken stop = default)
+    {
+        int w = face.Width, h = face.Height;
+        if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || w * h > 1600000)
+            throw new ArgumentOutOfRangeException(nameof(face));
+        var pixels = new uint[w * h];
+        var half = new Vector2(w, h) * .5f;
+        float radius = Math.Clamp(face.Radius, 0, Math.Min(half.X, half.Y));
+        float bevel = Math.Clamp(radius * .84f, 3, 26);
+        float strength = Math.Clamp(face.Strength, 0, 1);
+        var step = face.Extent / (half * 2);
+        var tint = Rgb(face.Tint);
+        for (int y = 0; y < h; y++)
+        {
+            stop.ThrowIfCancellationRequested();
+            for (int x = 0; x < w; x++)
+            {
+                var point = new Vector2(x + .5f, y + .5f);
+                var p = point - half;
+                var q = Vector2.Abs(p) - half + new Vector2(radius);
+                var corner = Vector2.Max(q, Vector2.Zero);
+                float arc = corner.Length();
+                float d = radius - arc - Math.Min(Math.Max(q.X, q.Y), 0);
+                if (d <= -.5f) continue;
+                float curve = Math.Clamp(1 - d / bevel, 0, 1);
+                var uv = face.Origin + point * step;
+                var color = Read(frost, uv);
+                float specular = 0;
+                if (curve > 0)
+                {
+                    var normal = arc > 1e-5f ? corner / arc : q.X > q.Y ? Vector2.UnitX : Vector2.UnitY;
+                    normal *= new Vector2(MathF.CopySign(1, p.X), MathF.CopySign(1, p.Y));
+                    float slope = curve * curve;
+                    var move = step * normal * (slope * bevel * (1 + 1.6f * strength));
+                    var green = Read(sharp, uv - move);
+                    var fringe = new Vector3(Read(sharp, uv - move * 1.09f).X, green.Y, Read(sharp, uv - move * .91f).Z);
+                    color = Vector3.Lerp(color, fringe, curve);
+                    float light = Vector2.Dot(normal, new Vector2(-.51f, -.86f));
+                    float edge = Math.Clamp(1.8f - d * 1.1f, 0, 1);
+                    specular = (edge * (.33f + .67f * light * light) + slope * slope * .24f)
+                               * (light > 0 ? 1 : .7f);
+                }
+                float shine = .04f * (1 - point.Y / h) + .06f * curve;
+                float transmission = (.14f + .29f * strength) + .28f * curve;
+                var baseColor = Vector3.Lerp(tint, color, transmission);
+                var lit = Vector3.Lerp(baseColor, new Vector3(255), shine + specular * (.22f + .46f * strength));
+                if (face.Light) lit *= 1 - .13f * curve * (1 - specular);
+                pixels[y * w + x] = Pack(lit, (byte)(255 * Math.Clamp(d + .5f, 0, 1)));
+            }
+        }
+        return pixels;
+    }
+}

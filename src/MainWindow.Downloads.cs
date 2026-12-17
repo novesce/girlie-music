@@ -94,7 +94,7 @@ internal sealed partial class MainWindow
         playbackChanged?.Invoke();
     }
 
-    private void PlayDownload(int index)
+    private void PlayDownload(int index, bool automatic = false, bool overlapOnly = false)
     {
         if (index < 0 || index >= downloads.Count) return;
         var song = downloads[index];
@@ -102,7 +102,14 @@ internal sealed partial class MainWindow
         var info = song.DeepClone().AsObject();
         info["kind"] = "download";
         info["artist"] = "Downloads";
-        PlayLocal(info);
+        // An early cue must never truncate an excluded song. Natural EOF
+        // will call Advance again if this overlap is declined.
+        if (overlapOnly)
+        {
+            SwitchOutput(_ => { CrossLocal(info, true); return Task.CompletedTask; });
+            return;
+        }
+        PlayLocal(info, automatic);
     }
 
     private string DownloadGlyph(JsonObject song)

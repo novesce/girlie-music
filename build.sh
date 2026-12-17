@@ -15,3 +15,5 @@ fi
 
 dotnet publish GirlieMusic.csproj --configuration Release --runtime linux-x64 \
     --no-self-contained --output build/managed
+
+./build-decoder.sh build/managed

@@ -202,7 +202,13 @@ internal sealed partial class MainWindow
         card.HorizontalAlignment = HorizontalAlignment.Center;
         card.VerticalAlignment = VerticalAlignment.Center;
         card.BorderThickness = new(1); card.BorderBrush = Ink("#46434c");
-        card.CornerRadius = new(6);
+        card.CornerRadius = new(GlassEnabled ? 26 : 6);
+        if (GlassEnabled)
+        {
+            card.BorderBrush = OverlayInk(0x40);
+            card.SizeChanged += (_, _) => RefreshGlass();
+            RefreshGlass();
+        }
         overlay.Children.Add(card); overlay.IsVisible = true;
         frame.IsEnabled = false;
         SetFocus(body);
@@ -217,6 +223,11 @@ internal sealed partial class MainWindow
     }
     private void CloseDialog()
     {
+        if (GlassEnabled && overlay.IsVisible && overlay.Children.FirstOrDefault() is Border modal)
+        {
+            ClearSurface(modal);
+            RefreshGlass();
+        }
         overlay.IsVisible = false; overlay.Children.Clear(); frame.IsEnabled = true;
     }
 

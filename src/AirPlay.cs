@@ -87,8 +87,25 @@ internal static class AirPlay
         return Command(await ModulePath());
     }
 
-    // pw-cli can stay alive with exit code 0 even after a module failed.
-    internal static bool LoadFailed(string line) => line.StartsWith("Error:", StringComparison.Ordinal) ||
+    // pw-cli can stay alive after a failed command. Watch both the command
+    // output and the PipeWire log without treating a single EOF as an exit.
+    internal static async Task Monitor(TextReader output, TextReader errors)
+    {
+        using var stop = new CancellationTokenSource();
+        async Task Read(TextReader reader)
+        {
+            try
+            {
+                while (await reader.ReadLineAsync(stop.Token).ConfigureAwait(false) is { } line)
+                    if (LoadFailed(line)) { stop.Cancel(); return; }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch { stop.Cancel(); throw; }
+        }
+        await Task.WhenAll(Read(output), Read(errors)).ConfigureAwait(false);
+    }
+
+    internal static bool LoadFailed(string line) => line.AsSpan().TrimStart().StartsWith("Error:", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("Could not load module", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("can't make browser", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("Can't load module", StringComparison.OrdinalIgnoreCase);

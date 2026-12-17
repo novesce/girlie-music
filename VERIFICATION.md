@@ -14,7 +14,8 @@ GIRLIE_TEST_MEDIA=1 ./build.sh
 ./tests/check-player.sh
 ```
 
-The first command runs the managed suite and builds the release. With
+The first command runs the managed suite and builds the release, including
+the local Atmos helper using Rust 1.99 or newer and Cargo. With
 the environment variable set, the media checks use a private D-Bus
 session and a silent libmpv output. Check the output for skipped codec
 tests if FFmpeg or ffprobe is missing. The second command exercises the
@@ -165,6 +166,19 @@ MusicKit key, desktop keyring or connection to Apple.
   `ApplePlaylistsTests` checks editable playlists, creation and appending
   songs using simulated requests. Local tests cover merging favorites by
   catalog ID, unmatched songs and queue order.
+- `VariantTests` checks the read-only `audioVariants` lookup with the direct
+  API and simulated player. It verifies storefront selection, token scope,
+  song IDs, recognized formats, duplicates, missing metadata, malformed
+  replies and cancellation. `tests/session.test.mjs` checks the browser
+  adapter against a simulated MusicKit instance. The format lookup accepts
+  one song in the current storefront and returns only recognized variants.
+
+To inspect [catalog formats](README.md#apple-music-catalog-formats) in a
+connected session, play a catalog song and press **Ctrl+I**. Choose
+**Check catalog formats** and check the storefront in the heading. Try
+switching songs during the lookup. A late response should never label the
+new song. A missing list should leave availability unknown. Neither this
+check nor the simulated replies establish which stream Apple played.
 
 For an optional live check, open **Preferences → Set up API**. Try a
 developer token with **Use once**, check catalog search, then quit and
@@ -196,6 +210,89 @@ playing to its normal output should stay on that output. Minimize Girlie
 or close Studio and check that the meter disappears. Repeat with
 **Bypass** and verify that the spectrum is unavailable until an effect
 is active again.
+
+## Auto Mix and stereo headphones
+
+An isolated 48 kHz PipeWire graph with a null output and the actual
+Avalonia client played two generated ten-second FLAC files at 440 Hz
+and 880 Hz. With a three-second fade and glass enabled, both tones
+were present in 28 consecutive 100 ms windows above 0.002 amplitude.
+Minimum RMS across the measured 100 ms windows was 0.021.
+This exercises local transitions. The Apple echo tests use generated
+audio and cannot measure the delay of a live subscription stream.
+
+The managed tests exercise the signal processing with generated audio.
+They run without a PipeWire session.
+
+- `AutoMixTests` checks 44.1, 48 and 96 kHz. It tests beat timing on a
+  120 BPM pulse, the earlier bass handoff, bounded peaks during overlap,
+  direct playback, echo decay and cancellation. It also checks short-track
+  limits, repeat and skip rules, exclusions, Cider JSON import and settings
+  round trips.
+- `HeadphoneSceneTests` checks 44.1, 48, 88.2, 96, 176.4 and 192 kHz
+  with the embedded KEMAR bank. It measures changes to out-of-phase
+  tones at 40, 80 and 2,000 Hz and checks the mono sum, peak bounds,
+  unsupported-rate bypass and interrupted fades. Both test classes check
+  for managed allocations during processing after warm-up.
+
+For a manual check, use a test PipeWire session with `pw-cli`, `pw-link`,
+`pw-loopback`, `pactl` and `setpriv`. After building, run
+`./build/managed/girlie-music --mix` or press **Ctrl+Alt+M**.
+
+1. Enable **Auto Mix**, set four seconds and press **Apply**. Play two
+   downloaded songs from different albums with autoplay on and repeat-one
+   off. Open **Audio details** during the overlap and look for
+   **Crossfading**. Pause or seek during another transition. The outgoing
+   song should stop. Turn **Mix manual skips** off and try **Next**.
+2. Under **Mix controls and Cider import**, paste
+   `{"data":{"enabled":true,"durationSec":5,"skipEnabled":false}}`.
+   Choose **Preview settings** and verify a fixed five-second fade.
+   Close without applying and reopen to confirm that the saved values
+   stayed intact. Repeat with **Apply** and check persistence.
+3. With a subscription, try **Apple Music transitions** on two full
+   catalog songs from different albums. Listen for a brief outgoing
+   echo. Only one player session should be active. Try radio, a video
+   and repeat-one to check that they skip the echo.
+4. Turn off Auto Mix and enable **Apple stereo headphone effect** on
+   a named output. Check **Ctrl+I** during an Apple Music song for
+   **KEMAR · stereo**. Compare another output with its switch off,
+   then switch back. Local tracks and radio should bypass the effect.
+5. Use `pw-link -l` to inspect the mixer links. The inputs should come
+   from Girlie’s two deck monitors. Other applications should retain
+   their outputs. Turn both switches off and press **Apply**. Check
+   that the temporary deck nodes disappear.
+
+## Local Atmos
+
+`AtmosTrackTests` runs a synthetic helper on Linux. It checks local path
+and size limits, private working directories, mode selection, completion
+messages, malformed WAV headers, invalid samples, cancellation and cleanup.
+This covers the desktop handoff. Run the Rust tests separately to exercise
+object decoding with synthetic scenes from the pinned oadec checkout.
+
+```bash
+cd decoder
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --release -- --include-ignored
+```
+
+The last command requires `ffmpeg` and `ffprobe`. It compares raw TrueHD
+Atmos and E-AC-3 JOC renders against Matroska and MP4 remuxes in both
+modes. It also checks height signals, rejection of ordinary stereo and
+7.1 audio, corrupted data, no-overwrite behavior, sample bounds and
+output permissions. If offline Cargo metadata is unavailable, set
+`OADEC_ROOT` to the [pinned checkout](decoder/README.md#source-and-credits).
+
+For a desktop check, press **Ctrl+Alt+A** or launch
+`girlie-music --atmos "/absolute/path/to/track.mka"`. Confirm that the
+file is preselected and playback waits for **Render and play**. Use
+an unprotected 48 kHz object track. Test **Headphones · Binaural** and
+**Speakers · Stereo** on separate outputs. Check **Ctrl+I** for the
+source codec, mode and 48 kHz float render. Reopen the dialog to verify
+the mode saved for each output. Start a different song during rendering
+and check that the helper exits and removes its temporary files. Repeat
+with an ordinary E-AC-3 file and expect a rejection.
 
 ## Earlier desktop checks
 
@@ -313,12 +410,38 @@ and seek.
 
 ## Cider plugins and appearance
 
+Use the [compatibility checker](tools/cider-compat.md) for per-plugin
+findings. Static REA analysis of six selected JavaScript modules from
+Cider 4.0.17 for Linux identified plugin registration, component
+registries, the event bus and the shape of the host API. Girlie uses
+independent implementations. No Cider code or account is needed.
+Static inspection did not measure Cider at runtime or prove that a
+particular plugin works. The isolated worker tests also cover local
+modules, cycles, re-exports and lazy imports. Catalog tests use simulated
+responses for each allowed resource, deny private routes and check that
+unapproved fields and credentials never reach plugins.
+
+Open **Preferences → Appearance → Liquid Ass**. Try both ends of the
+intensity slider, then open **Auto Mix**. The edge should bend the
+underlying colors, with the text and controls remaining sharp. Switch
+the effect off to restore the regular sidebar and player. The managed
+tests check edge coverage, variable strength, light and dark shading,
+artwork influence, cancellation, size bounds and theme round trips.
+
 The managed suite checks Cider manifests, archive paths, storage, removal,
-sandbox arguments and command validation. Run these focused checks with
-the [optional runtime](README.md#cider-plugins) on a local X11 or XWayland
-display. The second command starts the isolated worker with a synthetic
-plugin and checks command registration, a pause request and a text copy
-request after a track change. It needs no Apple account or live playback.
+sandbox arguments and command validation. Queue tests check catalog
+filtering, the 100-song limit, distinct keys for repeated tracks and
+rejection of stale selections. The Node tests exercise the bridge with
+synthetic fixtures, including player tags, media lists, queue updates,
+mini-player events, nested settings, dialogs and context menus.
+
+Run the second command with the [optional runtime](README.md#cider-plugins)
+on a local X11 or XWayland display. It runs a synthetic plugin in the
+isolated WebKitGTK worker. The plugin registers a page, reads a route
+parameter, checks a timed TTML cue, opens a dialog and uses a context
+menu. It requests pause, copies the updated track title, selects the
+second copy of a queued song and toggles playback. The test inspects the
+requests without using an Apple account, live playback or the clipboard.
 
 ```bash
 node --test tests/cider.test.mjs
@@ -344,23 +467,76 @@ GIRLIE_TEST_CIDER=1 dotnet run --project tests/Tests.csproj --configuration Rele
 
 ## Listening tools and network output
 
-- The C# suite checks signed Last.fm requests with simulated responses,
-  session handling, pause and seek accounting, replay and keyring separation.
-  For a live check, use a test account and turn each sharing switch on
-  independently. Scrobbling changes the connected account’s history.
+- The C# suite simulates Last.fm and Libre.fm authorization, signed requests
+  and ignored submissions. It checks Maloja server addresses, JSON requests
+  and rejected submissions. It also covers separate credential scopes,
+  listening timers, cancellation, pauses, seeks and replay. These tests
+  use fake HTTP handlers and leave real accounts and keyring entries alone.
+- For a live check, press **Ctrl+Shift+F** and connect test accounts.
+  All sharing switches should start off. Enable **Share Now Playing** on
+  Libre.fm and **Scrobble songs** on Maloja. Play an eligible catalog song
+  past halfway. Check that only Libre.fm announces it and only Maloja
+  records it. Enable Last.fm scrobbling, play another song past halfway
+  and verify one entry on each enabled history. Disconnect one service
+  and restart to check the others retain their settings. Live checks
+  change the connected accounts’ histories.
 - Check the lyric editor with a local test song. Enter two lines and a
   companion line, tap F8 on each cue, save and export. Reopen immersive
   lyrics and click the second line. Check the resulting playback position.
+- In **Edit & sync**, start with `[00:02] First`, `Middle` and
+  `[00:06] Last` on separate lines. **Fill times** should place the
+  middle line at four seconds and leave both existing times alone.
+  Choose **Undo** and verify the untimed line returns.
+- Fill the times again. Under **Community lyrics → Contribute**, keep a
+  **Version** with a credit and note. Export the LRC and reopen it under
+  **Versions**. Check the credit, compare the proposed cues, and verify
+  that keeping the same file twice leaves a single version. Return to
+  the editor, enter three new untimed lines, and use **Copy times** on
+  that version. Confirm the words stay intact and the cues are at two,
+  four and six seconds. Check **Undo** before saving.
+- Automated lyric tests cover all four contribution types, stale edits,
+  translations after retiming, instrumental breaks, invalid files,
+  duplicate imports, per-song limits and removal.
 - Import a renamed example plugin. Check that disabling it removes its
   commands from the palette and that removing it survives a restart.
   Automated tests cover malformed files, duplicate fields, allowed actions,
   clip boundaries and seek throttling.
 - Room tests use loopback and synthetic tracks. They cover permission checks,
   stale queue revisions, command validation and the mobile browser controls.
-- The test suite checks RAOP module resolution, Cast discovery records,
-  media payloads, relay access checks, HTTP streaming and shutdown. These
-  checks do not need a receiver. For hardware testing use a trusted network
-  and a test track. Discover each speaker separately, select it, change
-  tracks and confirm sound. Check that other desktop apps retain their
-  outputs. Stop casting and discovery, then verify that the temporary
-  nodes are gone and the system default has not changed.
+- On Linux the suite simulates a running RAOP discovery process reporting
+  a module error on either output stream. Cast checks cover discovery
+  records, receiver addresses, relay access, HTTP probes, waiting for
+  the first audio write, disconnection during setup and cancellation.
+  With FFmpeg, ffprobe and setpriv installed, a loopback test sends a
+  synthetic tone through the production encoder and checks the received
+  MP3 for 48 kHz stereo at 320 kbps. It also stops an active stream.
+  These checks need no receiver.
+- For hardware testing, use a trusted network and a test track. Discover
+  each speaker separately, select it, change tracks and confirm sound.
+  Repeat **Find devices** and check that stale Cast results disappear.
+  Try **Cancel** during connection, **Stop casting** during playback
+  and disconnecting the receiver during a separate run. Check that
+  Girlie returns to the previous output when available and that other
+  desktop apps retain their outputs. Stop AirPlay discovery after
+  switching away from its speaker. Verify that the temporary nodes
+  are gone and the system default is unchanged.
+
+### Marketplace startup checks
+
+With an isolated X server and synthetic now-playing data, the
+[opt-in startup check](tools/cider-compat.md#checking-real-plugin-startup)
+received the following initial registrations. No plugin packages are bundled.
+
+| Package identifier | Commands |
+| --- | ---: |
+| `sh.cider.audiolabs` | 16 |
+| `dev.masterain.cider-netease-lyrics` | 2 |
+| `daz-public-sources-lr` | 1 |
+| `com.joelmgallant.spotify-link` | 2 |
+| `dev.booploops.centered-immersive` | 1 |
+| `me.thebroz.better-visualizer` | 2 |
+| `org.yoreyore.immersive` | 3 |
+
+These checks exercise module loading and plugin setup, including plugins
+that register their own custom elements. They do not test third-party
+services, actual song lyrics or live user account changes.

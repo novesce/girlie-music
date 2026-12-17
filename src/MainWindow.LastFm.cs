@@ -13,6 +13,8 @@ internal sealed partial class MainWindow
     }) { Timeout = TimeSpan.FromSeconds(12), MaxResponseContentBufferSize = 65536 };
 
     private readonly CancellationTokenSource lastFmLifetime = new();
+    private readonly CommunityScrobbler[] communityServices =
+        [new(CommunityAccount.Libre, "librefm"), new(CommunityAccount.Maloja, "maloja")];
     private CancellationTokenSource lastFmSending = new();
     private LastFmListen lastFmListen = new();
     private LastFmAccount? lastFmAccount;
@@ -22,6 +24,7 @@ internal sealed partial class MainWindow
 
     private void CloseLastFm()
     {
+        foreach (var service in communityServices) service.Dispose();
         lastFmSending.Cancel();
         lastFmSending.Dispose();
         lastFmLifetime.Cancel();
@@ -32,17 +35,25 @@ internal sealed partial class MainWindow
     private void TickLastFm()
     {
         if (!lastFmStarted) StartLastFm();
-        if (lastFmRevoked || lastFmAccount is not { } account || (!account.Scrobble && !account.NowPlaying)) return;
+        var last = lastFmRevoked ? null : lastFmAccount;
+        if (last is not ({ Scrobble: true } or { NowPlaying: true }) &&
+            !communityServices.Any(s => s.Account is { Scrobble: true } or { NowPlaying: true })) return;
         var metadata = LastFmTrack.Catalog(current, duration, isLocal, apple.Preview);
-        var item = lastFmListen.Observe(metadata, playing && !loading && !seeking && volume > 0, position,
-            apple.EffectiveSpeed, Environment.TickCount64, DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            account.Scrobble, account.NowPlaying);
-        if (item is { } report) Run(ReportLastFm(account, report, lastFmSending.Token));
+        var active = playing && !loading && !seeking && volume > 0;
+        long now = Environment.TickCount64, start = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (last != null && (last.Scrobble || last.NowPlaying) &&
+            lastFmListen.Observe(metadata, active, position, apple.EffectiveSpeed, now, start, last.Scrobble,
+                last.NowPlaying) is { } report) Run(ReportLastFm(last, report, lastFmSending.Token));
+        foreach (var service in communityServices)
+            if (service.Observe(metadata, active, position, apple.EffectiveSpeed, now, start) is { } item)
+                Run(ReportCommunity(service, item, service.Sending));
     }
 
     private void StartLastFm()
     {
         lastFmStarted = true;
+        foreach (var service in communityServices)
+            if (service.Store.Saved && DesktopSecret.Available) Run(LoadCommunity(service, false));
         if (!LastFmAccount.Store.Saved || !DesktopSecret.Available) return;
         Run(ChangeLastFm("Checking the desktop keyring…", async token =>
         {
@@ -151,9 +162,20 @@ internal sealed partial class MainWindow
             lastFmStatus = "Disconnected. Sharing is off.";
         })));
         var area = Col(10, setup, connected, Row(8, unlock, forget));
+        var pages = new Control[] { Col(10, area, status), CommunityPaneFor(communityServices[0]),
+            CommunityPaneFor(communityServices[1]) };
+        var selector = new ComboBox { ItemsSource = new[] { "Last.fm", "Libre.fm", "Maloja" },
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(selector, "Scrobbling service");
+        selector.SelectionChanged += (_, _) =>
+        {
+            for (int i = 0; i < pages.Length; i++) pages[i].IsVisible = i == selector.SelectedIndex;
+        };
+        selector.SelectedIndex = 0;
         var panel = Col(14,
-            Line("*,Auto", DisplayText("Last.fm", 30), Btn("", CloseDialog, "close", hint: "Close")),
-            area, status,
+            Line("*,Auto", DisplayText("Scrobbling", 30), Btn("", CloseDialog, "close", hint: "Close")),
+            PageNote("Choose a service to manage. You can use several at once.", size: 13),
+            selector, Col(0, pages),
             PageNote("Sharing is optional. Girlie sends song, artist, album and duration for Apple Music catalog songs over 30 seconds. Scrobbles also include the start time. Local files, radio, previews and videos stay private.", size: 13),
             PageNote("Credentials and sharing choices are saved in your desktop keyring.", size: 13));
         panel.DetachedFromVisualTree += (_, _) =>

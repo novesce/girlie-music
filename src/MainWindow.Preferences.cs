@@ -146,6 +146,7 @@ internal sealed partial class MainWindow
             Line("*,Auto,Auto", Txt("Accent color"), swatches, Row(5, hex,
                 Btn("", () => Select(hex.Text ?? ""), "check", hint: "Apply custom color"))),
             Line("*,Auto", Txt("Window and text colors"), Btn("Customize", EditColors, "sparkle")),
+            PreferenceRule(), GlassControls(),
             PreferenceRule(), TranslucencyControls(),
             PreferenceRule(), Line("*,Auto", Txt("Interface scale"), scale),
             PreferenceRule(), OptionRow("reduceMotion", "Reduce motion", false),
@@ -179,6 +180,7 @@ internal sealed partial class MainWindow
     private Control PlaybackSection()
     {
         return PreferenceCard("playback", "sound",
+            Btn("Auto Mix", OpenMix, "shuffle"),
             OptionRow("autoplay", "Autoplay the next song", true),
             PreferenceRule(), OptionRow("allowPreviews", "Allow Apple Music previews", false),
             PreferenceRule(), OptionRow("rememberVolume", "Remember volume on startup", true),
@@ -238,7 +240,7 @@ internal sealed partial class MainWindow
     }
 
     // A listening profile never changes account, Discord or preview settings.
-    private static readonly string[] ProfileFields = ["accent", "themeColors", "translucent", "windowOpacity", "scalePercent", "showHero", "showSide", "sidebarOpacity", "compact", "reduceMotion",
+    private static readonly string[] ProfileFields = ["accent", "themeColors", "translucent", "windowOpacity", "liquidGlass", "glassAmount", "scalePercent", "showHero", "showSide", "sidebarOpacity", "compact", "reduceMotion",
         "autoplay", "historyEnabled", "rememberVolume", "keys"];
 
     private void ProfileDialog()
@@ -277,7 +279,8 @@ internal sealed partial class MainWindow
                     {
                         // An older profile represents the original solid appearance.
                         if (key == "themeColors") ThemeColors.Default.Save(prefs);
-                        if (key == "translucent") prefs[key] = false;
+                        if (key is "translucent" or "liquidGlass") prefs[key] = false;
+                        if (key == "glassAmount") prefs[key] = 70;
                         if (key == "windowOpacity") prefs[key] = ThemePreset.DefaultOpacity;
                         continue;
                     }

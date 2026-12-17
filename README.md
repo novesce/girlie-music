@@ -15,11 +15,14 @@ while you use the desktop app.
 | Save a song across devices | Click its heart. **Girlie favorites** combines Apple Music favorites with songs saved on this device. |
 | Save a song you hear on the radio | Open **Radio** with **Ctrl+6**, pick a station and click the heart beside the song. |
 | Play your own lossless music | [Stream FLAC, ALAC or WAV](#stream-lossless-audio) from a direct link or [save an offline copy](#save-and-play-flac-files). |
+| Blend songs or customize headphone playback | Press **Ctrl+Alt+M** for [Auto Mix](#auto-mix) and the [Apple stereo headphone effect](#apple-stereo-headphone-effect). |
+| Play a local TrueHD Atmos or E-AC-3 JOC track | Press **Ctrl+Alt+A** for [Local Atmos](#local-atmos). |
+| Check the formats Apple offers for a song | Open **Audio details** with **Ctrl+I** and choose [Check catalog formats](#apple-music-catalog-formats). |
 | Browse a private library or edit playlists | Open **Apple Library** with **Ctrl+1** and [sign in](#play-apple-music) once. |
 | Equalize playback, follow lyrics or host a listening room | Open [Music tools](#music-tools) with **Ctrl+T**. |
 | Send audio to a speaker | Open **Audio output** with **Ctrl+Shift+O** for [AirPlay and Google Cast](#network-speakers). |
-| Edit timed lyrics | **Ctrl+Alt+Y** opens the [lyric editor](#lyrics-playlists-and-statistics). |
-| Share a listening history | Connect [Last.fm](#lastfm) and choose what to share. |
+| Time lyrics or exchange LRC versions | **Ctrl+Alt+Y** opens the [lyric editor](#lyrics-playlists-and-statistics). |
+| Share a listening history | Set up [scrobbling](#scrobbling) for Last.fm, Libre.fm or Maloja. |
 | Add commands | Manage [Girlie plugins](#command-plugins) with **Ctrl+Shift+X** or [Cider plugins](#cider-plugins) with **Ctrl+Alt+X**. |
 | Customize playback | Import [stereo effects](#spatial-effects), save profiles or enable [Discord Rich Presence](#discord-rich-presence). |
 
@@ -69,12 +72,18 @@ The installer targets **Linux x86-64**. Use an X11 desktop or enable
 XWayland on Wayland. Install the build and playback dependencies first.
 
 ```bash
-sudo pacman -S --needed git dotnet-sdk ffmpeg mpv dbus gnupg tar xz alsa-lib gtk3 util-linux fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
+sudo pacman -S --needed git dotnet-sdk rust ffmpeg mpv dbus gnupg tar xz alsa-lib gtk3 util-linux fontconfig libx11 libice libsm libxrandr libxrender libxcursor xorg-xwayland
 ```
 
-Spatial effects are optional. They use PipeWire's built-in stereo
-convolver, `pw-cli` and `pactl`. On an existing PipeWire desktop, check
-that `pipewire`, `pipewire-pulse` and `libpulse` are installed. For
+Source builds require the .NET 10 SDK and **Rust 1.99 or newer** with
+Cargo. Omit `rust` if you already have a suitable toolchain through
+`rustup`. The first build restores NuGet packages and fetches the pinned
+Rust dependencies for the [local decoder](decoder/README.md).
+
+Auto Mix, the Apple stereo headphone effect and the stereo convolver
+are optional. On a PipeWire desktop, check that `pipewire`,
+`pipewire-pulse` and `libpulse` are installed. The mixer uses `pw-cli`,
+`pw-link`, `pw-loopback`, `pactl` and `setpriv`. For
 Apple Music, set up [private Gecko](#private-gecko) or use a recent
 Firefox build with WebDriver BiDi and protected media support. For optional credential storage install `libsecret`
 on Arch or `libsecret-tools` on Debian and enable a Secret Service keyring.
@@ -94,9 +103,8 @@ and `./install.sh` in the checkout, then restart the app. To try the
 previous installed release once, launch with
 `GIRLIE_RELEASE=previous ~/.local/bin/girlie-music`.
 
-You need the .NET 10 SDK to build and the .NET 10 runtime to launch.
+The per-user build needs the .NET 10 runtime to launch.
 If you already have the SDK in `~/.dotnet`, you can omit `dotnet-sdk`.
-The installer restores the managed dependencies through NuGet.
 Girlie embeds [Google Sans](assets/fonts/GoogleSans.ttf) for the interface,
 including Thai. Install system fonts for scripts outside its coverage.
 On Arch, `noto-fonts-cjk` provides Japanese, Chinese and Korean glyphs.
@@ -339,6 +347,22 @@ controls only its own top-level Apple Music tab and closes that Firefox
 process when you quit. It never attaches to a sign-in frame. Firefox,
 Apple credentials, protected audio and decryption modules are not bundled.
 
+### Apple Music catalog formats
+
+With a catalog song selected, press **Ctrl+I** and choose **Check catalog
+formats**. Sign in to Apple Music or connect the catalog API first.
+Girlie looks up that song ID in your subscription storefront, or in
+the selected region for a catalog-only connection. Depending on Apple's
+response you may see **Dolby Atmos**, **Dolby Audio**, **Hi-Res Lossless**,
+**Lossless** or **Lossy stereo**. Missing format information leaves the
+result unknown.
+
+These labels describe versions available in the catalog. Apple's player
+chooses the stream. Girlie cannot confirm which version is playing or
+force a particular format. The [headphone effect](#apple-stereo-headphone-effect)
+works on stereo playback. [Local Atmos](#local-atmos) requires a separate
+unprotected file.
+
 ## Music tools
 
 Open **Music tools** in the sidebar, press **Ctrl+T**, or run
@@ -349,7 +373,7 @@ Open **Music tools** in the sidebar, press **Ctrl+T**, or run
 - **Audio studio** offers ten EQ bands from 31 Hz to 16 kHz, with up to
   9 dB of cut or boost. Start with Flat, Warm, Clarity, Deep bass or
   Vocal. **Apply EQ** saves a stereo impulse and replaces the current
-  effect. **Bypass** turns processing off. Re-select imported impulses in
+  effect. **Bypass** turns off the active impulse. Re-select imported impulses in
   **Preferences → Spatial effects**.
 - **Live spectrum** visualizes audio entering the active Girlie effect.
   It requires PipeWire, `pw-cat` and `pw-link`. Close the studio to stop
@@ -362,6 +386,82 @@ Open **Music tools** in the sidebar, press **Ctrl+T**, or run
 - **Playback speed** adjusts supported songs and videos from 0.5× to 2×.
   Live radio stays at normal speed. The streaming player may reject a rate.
 
+### Auto Mix
+
+Open **Music tools → Auto Mix** with **Ctrl+Alt+M** or launch
+`girlie-music --mix`. Auto Mix is off by default. Turn it on, choose a fade
+length and press **Apply**. Mixing uses private PipeWire streams for Girlie
+playback. **Ctrl+I** shows the mixer status for the current source.
+
+- **Downloads** uses two local players to overlap saved tracks. The
+  default fade is four seconds. Choose 1–10 seconds. Short tracks and
+  late skips can shorten the overlap. For automatic transitions, enable
+  **Preferences → Playback → Autoplay the next song** and turn off
+  repeat-one. Direct HTTPS streams and Local Atmos play separately.
+- **Beat and bass matching** fits the fade to whole beats when Girlie
+  detects a pulse in the outgoing track and hands the bass over early.
+  Playback speed stays unchanged. Turn this off for a fixed fade.
+- **Apple Music transitions** blends a fading echo of the outgoing
+  song into the next song for up to three seconds. Girlie uses one
+  authorized player session. A slow connection can still leave a gap.
+  Previews, radio, videos and repeat-one skip the echo.
+
+Expand **Mix controls and Cider import** to adjust tempo and loudness
+sensitivity, energy boost and manual skips. You can exclude playlists,
+consecutive songs with the same album title, live albums and DJ mixes.
+Live and DJ detection uses album titles, so some releases can be missed.
+Pause or seek to cancel a transition.
+
+To try [Cider audio settings](https://taproom.cider.sh/docs/api/audio/), paste an AutoMix or crossfade JSON object
+(up to 8,192 characters). Girlie also accepts an object under `data`.
+Leave out API keys. For example, paste
+`{"enabled":true,"durationSec":5,"skipEnabled":false}` for a five-second
+fixed fade on automatic changes. Choose **Preview settings**, review
+the controls and press **Apply**. The import maps supported settings
+locally. Apple transitions and the headphone switch keep their own values.
+
+### Apple stereo headphone effect
+
+Choose your output with **Ctrl+Shift+O**. In **Auto Mix**, enable
+**Apple stereo headphone effect** and press **Apply**. This switch
+works even with Auto Mix off. Girlie remembers it for the selected
+output. **System default** shares one setting across devices.
+
+For Apple Music songs, the effect uses measured KEMAR ear responses
+on the difference between the two stereo channels. It keeps centered
+vocals in place and leaves deep bass nearly unchanged. It supports
+PipeWire rates of 44.1, 48, 88.2, 96, 176.4 and 192 kHz. Other rates,
+local playback, previews, videos and radio bypass it. This effect
+does not decode Atmos objects.
+
+### Local Atmos
+
+1. Press **Ctrl+Alt+A** or open **Music tools → Local Atmos**. Click
+   **Choose track** and select a local unprotected 48 kHz TrueHD Atmos
+   or E-AC-3 JOC file up to 30 minutes long.
+2. Choose **Headphones · Binaural** for a virtual 7.1.4 layout folded
+   through KEMAR ear responses, or **Speakers · Stereo** for a two-channel
+   speaker downmix. The choice is saved for the selected output.
+3. Select **Render and play**. Girlie checks the object metadata and
+   renders the whole track on the CPU before starting playback. Press
+   **Ctrl+I** to see the confirmed source codec and render mode. Switching
+   output keeps the current render. Reopen the file to change modes.
+
+Launch the dialog with `girlie-music --atmos` or preselect a file with
+`girlie-music --atmos "/absolute/path/to/track.mka"`. Both modes play
+a private, temporary 48 kHz stereo float WAV. Allow space for the WAV
+and intermediate files. Girlie stops a render after ten minutes and
+removes temporary files when it releases the track.
+
+Raw `.thd`, `.truehd`, `.mlp`, `.eac3` and `.ec3` streams must be smaller
+than 512 MiB. MP4-family files (`.mp4`, `.m4a`, `.m4v`, `.mov`) and
+Matroska files (`.mka`, `.mkv`) can be up to 16 GiB. Girlie uses
+`ffprobe` and `ffmpeg` to extract one stream, preferring a track labeled
+Atmos. The extracted audio has the same size limit as raw input.
+Ordinary surround files, URLs, symlinks and protected Apple Music
+streams are unsupported. See the [decoder guide](decoder/README.md)
+for standalone use.
+
 ### Network speakers
 
 Open **Audio output** with **Ctrl+Shift+O**. Both discovery actions run
@@ -372,6 +472,8 @@ delay, so the audio can trail the desktop playhead and lyrics.
 the speakers to appear, then select one and click **Use output**. If a
 speaker arrives later, choose **Refresh**. Receivers are visible to Linux
 while discovery is running. Select another output before **Stop discovery**.
+If discovery stops with a module error, check the PipeWire packages below
+and make sure Avahi is running before trying again.
 Receivers requiring manual or persistent pairing may be unavailable.
 
 On Arch, install `pipewire-zeroconf`, `avahi`, `libpulse` and `util-linux`
@@ -384,7 +486,10 @@ If that version changes, install the matching system package.
 **Google Cast** uses [SharpCaster](https://github.com/Tapanila/SharpCaster).
 Choose **Find devices**, check the receiver's name and IPv4 address,
 then choose **Cast audio**. This replaces current playback on the receiver.
-**Stop casting** returns to the previous output when available.
+Each scan clears the previous results. Girlie waits for the first MP3
+data to reach the stream before switching outputs. Choose **Cancel**
+during setup or **Stop casting** once connected. If you stop casting or
+the receiver disconnects, Girlie tries to restore your previous output.
 The sender needs PipeWire Pulse, `pw-cli`, `pw-record`, `pactl`, `setpriv`
 and FFmpeg with the `libmp3lame` encoder.
 
@@ -410,8 +515,11 @@ before saving synced lyrics. Finding lyrics is optional.
 
 Use **Edit & sync** to enter your own lyrics or open a UTF-8 text file.
 Place the caret on the first line and press **F8** when each line begins.
-The caret advances automatically. To adjust the whole song, enter an offset
-in milliseconds and choose **Apply**. A positive offset delays every cue.
+The caret advances automatically. **Fill times** spaces untimed lines
+evenly between your existing cues, using the start and end of the song
+when needed. Wait for the duration to load if the last line has no time.
+Refine the estimates with **F8**. To shift all cues, enter an offset in
+milliseconds and choose **Apply**. A positive offset delays every cue.
 **Ctrl+S** saves the timed lyrics locally. **Export LRC** saves a separate
 file. Only the most recent unsaved draft is kept in memory.
 
@@ -420,25 +528,56 @@ playback controls. Select a cue to seek. Add a translation or pronunciation
 after ` | ` on a line in the editor, then use **Companion lines** to show
 or hide it. You supply those extra lines.
 
+**Community lyrics** in the editor lets you exchange LRC files with other
+people. Girlie keeps up to 32 versions per song on this device. You choose
+how to share exported files. Girlie does not upload contributions.
+
+- Under **Versions**, choose **Open LRC** to compare a file with your
+  draft. Select a proposed cue to hear it. **Keep version** stores a copy
+  separately. **Apply to draft** changes the editor text. For a full
+  version, **Copy times** keeps your words and transfers the timing in
+  line order. The lyric line counts must match.
+- Under **Contribute**, choose **Version** to keep a timed draft or
+  **Suggestion** to propose a change to your saved lyrics. A suggestion
+  requires the recipient to start from the same words and times. For a
+  **Translation** or **Pronunciation**, enter the language and fill in
+  companion lines. You can skip lines. These additions still work after
+  retiming if the original words stay in order.
+- Choose **Keep version**, then **Export LRC** to share the contribution.
+  Check the lyrics and any credit, language and note before sharing.
+  **Undo** in the editor reverses the last timing estimate or community
+  edit until you change the draft again. Choose **Save lyrics** to make
+  the draft the active lyrics.
+
 **Smart playlists** store rules on this computer. Results use loaded
 favorites and recent history. **Listening stats** summarizes local play
 history, including the top artist and most played tracks. Disable history
 in Preferences to stop recording new plays.
 
-### Last.fm
+### Scrobbling
 
-Open **Music tools → Last.fm**. Create a
-[Last.fm API account](https://www.last.fm/api/account/create), enter the
-API key and shared secret in Girlie, choose **Authorize in browser**, then
-return to Girlie and choose **Finish**. This uses the desktop Secret Service
-keyring and `secret-tool`. Last.fm credentials are separate from Apple Music.
+Press **Ctrl+Shift+F** and select a service. You can share with several
+services at once. Each has its own sharing choices and desktop Secret
+Service keyring entry. Install `secret-tool` and unlock your keyring first.
 
-Switch **Now Playing** and **Scrobbling** on independently. Both start off.
+- **Last.fm** requires a [Last.fm API account](https://www.last.fm/api/account/create).
+  Enter the API key and shared secret, choose **Authorize in browser**,
+  approve access and return to Girlie to choose **Finish**.
+- **Libre.fm** uses its own browser approval. Choose **Authorize in browser**,
+  approve access on Libre.fm, then choose **Finish** in Girlie.
+- **Maloja** uses a [dedicated API key](https://github.com/krateng/maloja#how-to-scrobble).
+  Enter your trusted server’s base URL without the API path, enter the key
+  and choose **Save server**. Use HTTPS. HTTP works only on loopback, such as
+  `http://127.0.0.1:42010`. The server checks the key on the first scrobble.
+
+Sharing starts off. **Scrobble songs** sends the artist, song, album,
+length and start time to the selected service. Last.fm and Libre.fm also
+offer **Share Now Playing** to announce a song when playback starts.
 Only full Apple Music catalog songs longer than 30 seconds qualify. Local
 playback, previews, radio and videos are excluded. Girlie counts listening
 time, skipping pauses and seeks. A scrobble is due after half the song or
 four minutes, whichever comes first. Failed submissions are not retried.
-Disconnect in the same panel to remove saved access.
+Choose **Disconnect** to remove saved access for the selected service.
 
 ### Command plugins
 
@@ -456,10 +595,18 @@ See the [format and examples](assets/plugins/README.md).
 
 ### Cider plugins
 
-Girlie runs a subset of Cider’s PluginKit directly. You can use menu
-commands, playback controls, settings, some immersive layouts and
-visualizers without installing Cider. Plugins that need Electron, Node.js,
-online services, Cider’s full interface or its audio engine may work only
+Girlie runs a subset of Cider’s [PluginKit](https://github.com/ciderapp/PluginKit/blob/main/docs/API%20Documentation.md)
+without installing Cider. Supported features include menus, dialogs,
+settings, plugin pages, mini-player events and some immersive layouts and
+visualizers. Plugins can also use [player components](https://github.com/ciderapp/PluginKit/blob/main/docs/Custom%20Elements.md)
+for controls, media lists, the queue and timed lyrics, including basic
+TTML cues. Girlie can load local ES modules in a built package, including
+literal dynamic imports such as `import("./chunks/page.js")`. Use the
+[compatibility checker](tools/cider-compat.md) to inspect a plugin’s
+references without running its code.
+
+Plugins that need Electron, Node.js, cross-plugin messaging,
+arbitrary network access, Cider’s full interface or its audio engine may work only
 partly or fail to load.
 
 To run JavaScript plugins, use a local X11 or XWayland session with
@@ -474,7 +621,8 @@ for your distribution.
 1. Press **Ctrl+Alt+X** or open **Music tools → Plugins → Cider plugins**.
    Use **Import ZIP** for a built [Marketplace](https://marketplace.cider.sh/plugins)
    package (up to 40 MiB) or **Open folder** for a manifest and bundled
-   JavaScript.
+   JavaScript. Girlie also recognizes a single compiled build under
+   `dist/`. Source-only projects must be built before import.
    Try the [Phrase tools example](examples/cider) from this checkout.
 2. Review the package and choose **Install**. It stays stopped until you
    choose permissions and press **Run plugin**. For **Replay 12 seconds**,
@@ -489,10 +637,23 @@ runs in a separate offline WebKitGTK process isolated by Bubblewrap. It
 receives player status and, for eligible catalog songs, track details,
 artwork and saved timed lyrics. Girlie keeps the signed-in Firefox session
 separate. The plugin window shares your X display. Keep passwords out of
-plugin windows.
-Playback permission allows automatic actions. Spectrum sharing sends 28
-frequency levels from an active studio effect, without raw audio. Girlie
-asks before copying plugin text or applying a WAV effect.
+plugin windows. Girlie asks before copying plugin text, applying a WAV
+effect or adding the current song to your Apple library. A plugin can
+open the output, playlist and studio controls. You choose the action.
+
+Each plugin has four optional permissions for the current run.
+
+- **Playback control** allows automatic actions, including starting songs.
+- **Queue sharing** shows up to 100 eligible catalog songs from your queue
+  and updates as the queue changes. It excludes videos, stations and local
+  files. Starting a queued entry also needs playback control.
+- **Spectrum sharing** sends 28 frequency levels from an active studio
+  effect, without raw audio.
+- **Catalog lookups** let Girlie fetch public song, album and artist
+  details and up to 25 albums per artist in your active storefront.
+  Girlie handles these limited `v3` and `v3Turbo` requests. Extensions
+  and pagination are omitted. Plugins cannot send arbitrary requests,
+  access your Apple session or read your private library.
 
 For an effects pack, use **Browse WAV effects** after installation to
 import a stereo impulse up to four seconds long without running the code.
@@ -535,7 +696,8 @@ stop following.
 
 Press **Ctrl+,** and open **Spatial effects**. Choose **Import WAV** to
 add one or more stereo impulse responses, then select an effect in the
-list. **Bypass** returns to ordinary output. The setting starts off and
+list. **Bypass** disables that impulse. [Auto Mix](#auto-mix) and its
+headphone switch have separate controls. The impulse starts off and
 Girlie remembers changes on this computer. **Ctrl+I** shows the selected
 effect alongside the playing track’s source information.
 
@@ -662,10 +824,11 @@ names and mappings without downloading audio.
 | Find a command | Ctrl+Shift+P |
 | Open Preferences | Ctrl+, |
 | Music tools, audio studio, output | Ctrl+T, Ctrl+E, Ctrl+Shift+O |
+| Auto Mix and headphone settings, Local Atmos | Ctrl+Alt+M, Ctrl+Alt+A |
 | Synced lyrics, smart playlists, stats | Ctrl+Shift+Y, Ctrl+Shift+S, Ctrl+Shift+H |
 | Edit lyrics, open immersive lyrics | Ctrl+Alt+Y, Ctrl+Shift+U |
 | Mark a phrase, loop to here, clear loop | Ctrl+F7, Ctrl+F8, Ctrl+F9 |
-| Last.fm, manage plugins | Ctrl+Shift+F, Ctrl+Shift+X |
+| Scrobbling, manage plugins | Ctrl+Shift+F, Ctrl+Shift+X |
 | Cider plugins | Ctrl+Alt+X |
 | Listening room | Ctrl+Shift+R |
 | Set up Apple Music API, edit Apple playlists | Ctrl+Shift+K, Ctrl+Shift+N |
@@ -700,19 +863,33 @@ player, text or muted text. Enter a hex color such as `#FFADD3` or use the
 RGB sliders. The preview adjusts low-contrast combinations for readability.
 **Apply colors** saves your original picks. **Esc** discards the draft.
 
+Turn on **Liquid Ass** for rounded glass panels on the sidebar, player
+and dialogs. Adjust **Liquid Ass intensity** to change how much light and
+color comes through. Girlie uses the cover art and accent color behind
+the player. A dialog bends and blurs a snapshot of Girlie’s own window.
+The effect works without desktop blur and starts off.
+
+The C# renderer adapts the rounded glass material from
+[SaMaili’s Liquid Glass Renderer](https://github.com/SaMaili/liquid-glass-renderer/tree/255d1a1412f5eae789fd0a5bf3444fd57b378b59).
+It uses a distance field, two blur levels, color separation and directional
+edge highlights. It redraws on changes and needs no additional graphics
+runtime. The reference renderer’s shape morphing and animation demos
+are outside the scope of this port.
+
 Turn on **Window translucency** to adjust background opacity from 55% to
 100% while keeping text and artwork opaque. Blur depends on your desktop
 compositor. Girlie uses a solid background if transparency is unavailable.
 **Sidebar opacity** is separate. **Reduce motion** disables page transitions.
-Export a theme as JSON to share colors, translucency, scale, sidebar,
+Export a theme as JSON to share colors, glass, translucency, scale, sidebar,
 featured banner and row density. Importing a theme leaves your accounts,
 shortcuts and music folders alone.
 
 The mini player stays on top and includes volume and the same favorite heart.
 Click the current song title to inspect the source. For local playback,
 Girlie reports the decoded sample rate and channel count when available.
-Apple Music controls its stream quality. Girlie displays no estimated
-bitrate or lossless badge for it.
+For Apple Music, [check catalog formats](#apple-music-catalog-formats)
+to see what Apple offers for that release. The actual stream quality
+remains unknown.
 
 Use the tray menu for transport, the mini player or **Quit**. **Preferences
 → Playback → Minimize to the system tray** is optional. Girlie keeps its
@@ -760,6 +937,8 @@ With the standard Linux directory defaults, Girlie uses these locations.
 | Nightly profile and Apple session | `~/.local/share/girlie-music/firefox-nightly/` |
 | Stable Firefox profile and Apple session | `~/.local/share/girlie-music/firefox/` |
 | Synced lyrics | `~/.local/share/girlie-music/lyrics/` |
+| Kept lyric contributions | `~/.local/share/girlie-music/lyric-versions/` |
+| Cider plugin packages and settings | `~/.local/share/girlie-music/cider-plugins/` |
 | Imported stereo impulse responses | `~/.local/share/girlie-music/impulses/` |
 | Chart metadata | `~/.cache/girlie-music/` |
 | Public Discover artwork (up to 32 MiB) | `~/.cache/girlie-music/chart-artwork/` |
@@ -791,6 +970,12 @@ do not verify live account access or subscription playback. See
 Girlie Music is an independent project licensed under [GPLv3](LICENSE).
 The [Google Sans font](assets/fonts/GoogleSans.ttf) is distributed separately
 under the [SIL Open Font License 1.1](assets/fonts/OFL.txt).
+
+The [local decoder](decoder/README.md#source-and-credits) uses oadec
+by blast1see and adapts the CPU renderer from novesce's nap-atmos.
+The decoder and stereo headphone effect use KEMAR measurements by
+**Bill Gardner and Keith Martin, MIT Media Laboratory, 1994**.
+See the [data notice](decoder/assets/MIT-KEMAR-data.txt).
 
 The library browser draws on [Kapple Music’s MusicKit approach](https://github.com/Kapy2003/Kapple_Music/blob/64d0bfedda03c5b2bf5c266443fb979a3be8c895/electron/src/engine-playback.js#L6697-L6724).
 Girlie also includes C# ports of the progressive reader and writer from

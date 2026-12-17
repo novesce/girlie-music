@@ -54,6 +54,8 @@ internal sealed partial class MainWindow
             ["commands"] = ("Command palette", "Ctrl+Shift+P"),
             ["settings"] = ("Preferences", "Ctrl+OemComma"),
             ["tools"] = ("Music tools", "Ctrl+T"),
+            ["atmos"] = ("Play local Atmos", "Ctrl+Alt+A"),
+            ["mix"] = ("Auto Mix", "Ctrl+Alt+M"),
             ["studio"] = ("Audio studio", "Ctrl+E"),
             ["lyricEditor"] = ("Edit synced lyrics", "Ctrl+Alt+Y"),
             ["immersive"] = ("Immersive lyrics", "Ctrl+Shift+U"),

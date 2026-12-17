@@ -8,11 +8,15 @@ namespace GirlieMusic;
 
 internal sealed partial class MainWindow
 {
-    private sealed class ActivePlugin(Entry entry, CiderSession host, bool playback, bool audio)
+    private sealed class ActivePlugin(Entry entry, CiderSession host, bool playback, bool audio, bool queue, bool catalog)
     {
         internal readonly Entry Package = entry;
         internal readonly CiderSession Host = host;
-        internal readonly bool Playback = playback, Audio = audio;
+        internal readonly bool Playback = playback, Audio = audio, ShareQueue = queue;
+        internal readonly bool Catalog = catalog;
+        internal long NextLookup;
+        internal CancellationTokenSource? Lookup;
+        internal CiderQueue? Queue;
         internal string Session = "";
         internal Task Saving = Task.CompletedTask;
         internal bool SaveWarning;
@@ -158,12 +162,14 @@ internal sealed partial class MainWindow
             else
             {
                 var playback = new CheckBox { Content = "Allow playback control, including automatic actions" };
+                var queue = new CheckBox { Content = "Share up to 100 catalog songs from the queue" };
+                var catalog = new CheckBox { Content = "Allow song, album and artist lookups via Apple Music" };
                 var audio = new CheckBox { Content = "Share spectrum levels from an active studio effect" };
                 body.Children.Add(Col(8, Caption("Run for this session", Accent),
                     PageNote("This runs third-party code in a separate offline window. It receives the current catalog song, artwork, saved lyrics and player status. Never enter a password in a plugin.", size: 14),
                     PageNote("Some views need Cider’s own interface, online services or a different audio engine. Those features may be unavailable.", size: 13),
-                    playback, audio,
-                    Line("Auto,*,Auto", Btn("Run plugin", () => StartCider(entry, playback.IsChecked == true, audio.IsChecked == true), "play", true),
+                    playback, queue, audio, catalog,
+                    Line("Auto,*,Auto", Btn("Run plugin", () => StartCider(entry, playback.IsChecked == true, audio.IsChecked == true, queue.IsChecked == true, catalog.IsChecked == true), "play", true),
                         new Border(), Btn("Remove", () => ConfirmPreference("Remove plugin?",
                             "This removes the package and its settings. Imported WAV effects will stay in your library.",
                             "Remove", () => RemoveCider(entry))))));

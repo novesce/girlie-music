@@ -12,7 +12,7 @@ internal sealed class CastRelay : IDisposable
 {
     private readonly HttpListener listener = new();
     private readonly IPAddress receiver;
-    private readonly Func<Stream, CancellationToken, Task> stream;
+    private readonly Func<Stream, Action, CancellationToken, Task> stream;
     private readonly CancellationTokenSource stop = new();
     private readonly TaskCompletionSource connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal Task Connected => connected.Task;
@@ -29,7 +29,7 @@ internal sealed class CastRelay : IDisposable
         return ip;
     }
 
-    internal CastRelay(IPAddress local, IPAddress receiver, Func<Stream, CancellationToken, Task> stream)
+    internal CastRelay(IPAddress local, IPAddress receiver, Func<Stream, Action, CancellationToken, Task> stream)
     {
         if (!ListeningRoom.Private(local) || !ListeningRoom.Private(receiver)) throw new ArgumentException();
         this.receiver = receiver;
@@ -69,8 +69,9 @@ internal sealed class CastRelay : IDisposable
                 response.ContentType = "audio/mpeg";
                 if (request.HttpMethod != "GET") continue;
                 response.SendChunked = true;
-                connected.TrySetResult();
-                await stream(response.OutputStream, token);
+                // A GET can arrive even if pw-record or the MP3 encoder fails.
+                // Only hand routing over once the first audio write succeeds.
+                await stream(response.OutputStream, () => connected.TrySetResult(), token);
                 return;
             }
         }
@@ -101,6 +102,7 @@ internal sealed class CastAudio : IDisposable
             UseShellExecute = false, RedirectStandardInput = input,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
+        info.Environment.Remove("FFREPORT");
         foreach (var arg in new[] { "--pdeathsig", "TERM" }.Concat(args)) info.ArgumentList.Add(arg);
         var p = Process.Start(info) ?? throw new IOException();
         _ = p.StandardError.BaseStream.CopyToAsync(Stream.Null);
@@ -130,31 +132,53 @@ internal sealed class CastAudio : IDisposable
         throw new IOException("Cannot create the temporary Cast output.");
     }
 
-    internal async Task StreamTo(Stream target, CancellationToken token)
+    internal async Task StreamTo(Stream target, Action started, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (Output == null || sink is not { HasExited: false }) throw new IOException();
         // Only target the monitor of this instance's disposable sink. End
         // capture on removal instead of letting the session manager retarget.
         using var source = Start(false, "pw-record", "--target=" + name,
             "--properties={ stream.capture.sink = true node.dont-reconnect = true node.dont-fallback = true }",
             "--channels=2", "--rate=48000", "--format=s16", "--raw", "-");
+        try { await Encode(source, target, started, token); }
+        finally { Kill(source); }
+    }
+
+    internal static async Task Encode(Process source, Stream target, Action started, CancellationToken token)
+    {
+        // Omit tags so the first write contains MP3 audio, even on a live
+        // source that never reaches EOF. Drain the encoder on a normal EOF.
+        using var encoder = Start(true, "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "s16le",
+            "-ar", "48000", "-ac", "2", "-i", "pipe:0", "-codec:a", "libmp3lame", "-b:a", "320k",
+            "-id3v2_version", "0", "-write_xing", "0", "-flush_packets", "1", "-f", "mp3", "pipe:1");
+        using var cancel = token.Register(() => { Kill(encoder); Kill(source); });
+        async Task Send()
+        {
+            var mp3 = encoder.StandardOutput.BaseStream;
+            var first = new byte[8192];
+            int count = await mp3.ReadAsync(first, token).ConfigureAwait(false);
+            if (count == 0) throw new IOException("The Cast encoder produced no audio.");
+            await target.WriteAsync(first.AsMemory(0, count), token).ConfigureAwait(false);
+            started();
+            await mp3.CopyToAsync(target, 8192, token).ConfigureAwait(false);
+        }
+        var feed = source.StandardOutput.BaseStream.CopyToAsync(encoder.StandardInput.BaseStream, 8192, token);
+        var relay = Send();
         try
         {
-            using var encoder = Start(true, "ffmpeg", "-nostdin", "-loglevel", "error", "-f", "s16le",
-                "-ar", "48000", "-ac", "2", "-i", "pipe:0", "-codec:a", "libmp3lame", "-b:a", "320k",
-                "-write_xing", "0", "-flush_packets", "1", "-f", "mp3", "pipe:1");
-            using var cancel = token.Register(() => { Kill(encoder); Kill(source); });
-            var feed = source.StandardOutput.BaseStream.CopyToAsync(encoder.StandardInput.BaseStream, 8192, token);
-            var relay = encoder.StandardOutput.BaseStream.CopyToAsync(target, 8192, token);
-            try { await Task.WhenAny(feed, relay); }
-            finally
+            if (await Task.WhenAny(feed, relay) == feed && feed.IsCompletedSuccessfully)
             {
-                Kill(source);
-                Kill(encoder);
-                await Task.WhenAll(feed, relay);
+                encoder.StandardInput.Close();
+                await relay;
             }
         }
-        finally { Kill(source); }
+        finally
+        {
+            Kill(source);
+            Kill(encoder);
+            await Task.WhenAll(feed, relay);
+        }
     }
 
     public void Dispose()

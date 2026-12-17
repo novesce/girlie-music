@@ -15,6 +15,8 @@ internal sealed class GoogleCast : IDisposable
     internal sealed record Device(string Name, IPAddress Address, int Port);
     private const string DefaultReceiver = "CC1AD845";
     private readonly CancellationTokenSource lifetime = new();
+    private readonly TaskCompletionSource disconnected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal Task Disconnected => disconnected.Task;
     private ChromecastClient? client;
 
     private static bool Lan(IPAddress ip, int port) =>
@@ -104,6 +106,7 @@ internal sealed class GoogleCast : IDisposable
             try
             {
                 await connection.ConnectChromecast(receiver).WaitAsync(linked).ConfigureAwait(false);
+                connection.Disconnected += (_, _) => disconnected.TrySetResult();
                 linked.ThrowIfCancellationRequested();
                 var status = await connection.LaunchApplicationAsync(DefaultReceiver).WaitAsync(linked).ConfigureAwait(false);
                 linked.ThrowIfCancellationRequested();
@@ -123,11 +126,22 @@ internal sealed class GoogleCast : IDisposable
         }
     }
 
+    // A receiver can drop its control connection while the HTTP request
+    // is still pending. Abort setup immediately without switching outputs.
+    internal async Task WaitForStream(Task connected, CancellationToken token)
+    {
+        await Task.WhenAny(connected, Disconnected).WaitAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        if (Disconnected.IsCompleted) throw new IOException("The Cast receiver disconnected.");
+        await connected.ConfigureAwait(false);
+    }
+
     public void Dispose()
     {
         lock (lifetime)
         {
             if (lifetime.IsCancellationRequested) return;
+            disconnected.TrySetResult();
             lifetime.Cancel();
             lifetime.Dispose();
             if (client != null) _ = Close(client);
