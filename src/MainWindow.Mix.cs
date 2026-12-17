@@ -5,14 +5,11 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 
 namespace GirlieMusic;
 
 internal sealed partial class MainWindow
 {
-    private LocalPlayer? outgoing;
-    private long retireAt;
     private bool mixPlaylist;
     private bool ScenePreference(string output) => Flag(prefs["headphoneScene"], output);
     private bool NeedsGraph(string output) => ScenePreference(output) || MixSettings.From(prefs).Enabled;
@@ -23,32 +20,15 @@ internal sealed partial class MainWindow
     private bool CanMix => spatial.Mix is { Alive: true } && !spatialBusy && following == null &&
         phrase == null && !seeking && !closing;
 
-    private LocalPlayer CreateDeck()
-    {
-        LocalPlayer? deck = null;
-        deck = new LocalPlayer(() => Dispatcher.UIThread.Post(() =>
-        {
-            if (deck == local && isLocal && !closing && !loading && !playing &&
-                lossless?.Failed != true) Advance(false, true);
-        }), message => Dispatcher.UIThread.Post(() => { if (deck == local) LocalFailure(message); }));
-        return deck;
-    }
-
     private void RouteLocal(string target)
     {
-        RetireDeck();
+        engine.RetireDeck();
         local.SetSpatialSink(target);
-    }
-
-    private void RetireDeck()
-    {
-        outgoing?.Dispose();
-        outgoing = null;
     }
 
     private void CancelMix(bool reset = false)
     {
-        RetireDeck();
+        engine.RetireDeck();
         if (spatial.Mix is not { } mix) return;
         if (reset && mix.Deck != 0) local.SetSpatialSink(mix.Primary);
         bool changed = reset && mix.Deck != 0;
@@ -66,22 +46,7 @@ internal sealed partial class MainWindow
         int ms = MixPlan.Window(config.Seconds, duration, position, local.Speed);
         if (ms == 0) return false;
         int deck = 1 - mix.Deck;
-        var next = CreateDeck();
-        try
-        {
-            RetireDeck();
-            next.Volume = volume;
-            next.SetSpeed(local.Speed);
-            next.SetSpatialSink(deck == 0 ? mix.Primary : mix.Secondary);
-            next.Play(TextOf(song, "url"));
-            if (next.Faulted) { next.Dispose(); return false; }
-        }
-        catch { next.Dispose(); throw; }
-
-        outgoing = local;
-        local = next;
-        localInfo = song;
-        retireAt = Environment.TickCount64 + ms + 500;
+        if (!engine.Overlap(song, deck == 0 ? mix.Primary : mix.Secondary, ms)) return false;
         mix.Send(MixAction.Overlap, deck, ms, config);
         spatialChanged?.Invoke();
         UpdatePlayback();
@@ -90,9 +55,9 @@ internal sealed partial class MainWindow
 
     private void TickMix(long now)
     {
-        if (outgoing != null && (now >= retireAt || !outgoing.Playing)) RetireDeck();
+        engine.Tick(now);
         if (!CanMix || !offline || !playing || repeat == 2 || downloads.Count < 2 ||
-            switching != null || outgoing != null || !Flag(prefs, "autoplay", true)) return;
+            engine.Switching || engine.Outgoing != null || !Flag(prefs, "autoplay", true)) return;
         var settings = MixSettings.From(prefs);
         if (settings.Enabled && MixPlan.Due(settings.Seconds, duration, position, local.Speed))
             Advance(ended: true, overlapOnly: true);

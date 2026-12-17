@@ -299,6 +299,20 @@ album links with a song ID in `?i=`, play directly and keep your queue.
 Album, artist and playlist links use your Apple Music connection. For a song with a known
 album, **Song options → View album** opens its track list.
 
+### Playback engine
+
+Girlie’s C# engine coordinates Apple Music and local playback. It handles
+source changes, pause, seek, volume and the two local decks used by
+[Auto Mix](#auto-mix). If you skip a song while the player opens, the
+newest selection takes priority. Press **Ctrl+I** on a selected track to
+see the engine and source in **Audio details**.
+
+For subscription playback, the existing private Firefox profile keeps
+your Apple sign-in. MusicKit runs on Apple’s page and Firefox hosts
+Widevine. Media events tell Girlie when to check the player immediately.
+Periodic checks cover missed events. Local playback uses libmpv and
+can start with Firefox closed.
+
 When you switch songs, Girlie checks the current MusicKit queue. If Apple
 can put the requested catalog song next, Girlie skips to it and verifies
 the song ID. If the queue does not match, it loads the requested song
@@ -329,11 +343,10 @@ The hidden player uses a smaller viewport. Girlie's default profile skips
 spare content processes, limits the in-memory HTTP cache to 8 MiB and
 disables rendered history pages. Custom `user.js` settings are preserved.
 Sign-in and music videos still open at normal size.
-If you previously signed in using Girlie’s Chrome player, sign in again
-unless you already used Girlie’s separate Firefox profile. Girlie does
-not transfer cookies between browsers.
+Girlie keeps its own sign-in separate from other browser profiles.
 
-Girlie starts `/usr/bin/firefox` by default. For a different installation,
+Girlie prefers its [private Nightly runtime](#private-gecko), then system
+Nightly, stable Firefox or Firefox ESR. For a different installation,
 point `GIRLIE_FIREFOX` at the executable.
 
 ```bash

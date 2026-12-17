@@ -9,7 +9,7 @@ namespace GirlieMusic;
 
 internal sealed partial class MainWindow
 {
-    private AtmosTrack? immersiveTrack;
+    private AtmosTrack? immersiveTrack => engine.Atmos;
     private string RenderOutput => spatial.Output?.Name ?? "default";
 
     private void OpenAtmos(string? file = null)
@@ -77,26 +77,9 @@ internal sealed partial class MainWindow
 
     private void PlayAtmos(string path, bool binaural) => SwitchOutput(async token =>
     {
-        await apple.Stop();
-        token.ThrowIfCancellationRequested();
-        ReleaseLocal();
         hasSession = false;
         recorded = "";
         Send("reset");
-        localInfo = new JsonObject { ["kind"] = "atmos", ["title"] = Path.GetFileName(path),
-            ["artist"] = "Rendering spatial audio…" };
-        openingSource = true;
-        UpdatePlayback();
-        try
-        {
-            immersiveTrack = await AtmosTrack.Open(path, binaural, token);
-            token.ThrowIfCancellationRequested();
-            localInfo["title"] = immersiveTrack.Name;
-            localInfo["artist"] = immersiveTrack.Codec;
-            local.Play(immersiveTrack.FileUrl);
-        }
-        catch (InvalidDataException e) { ReleaseLocal(); Toast(e.Message); }
-        catch { ReleaseLocal(); throw; }
-        finally { openingSource = false; if (!closing) UpdatePlayback(); }
+        await engine.PlayAtmos(path, binaural, token);
     });
 }

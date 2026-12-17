@@ -6,6 +6,12 @@ if (args is ["--check-cider", _, ..])
     return;
 }
 
+if (args is ["--check-surfaces"])
+{
+    await PlayerSurfaceTests.Run();
+    return;
+}
+
 LibraryTests.Run();
 FavoriteSongsTests.Run();
 ImpulseResponseTests.Run();
@@ -47,7 +53,9 @@ LosslessTrackTests.Run().GetAwaiter().GetResult();
 StreamPlayerTests.Run().GetAwaiter().GetResult();
 MediaTests.Run().GetAwaiter().GetResult();
 PlaybackTests.Run();
+await PlaybackEngineTests.Run();
 FirefoxRuntimeTests.Run();
+await PlayerSurfaceTests.Run();
 GeckoInstallerTests.Run();
 GeckoScheduleTests.Run();
 SignInTests.Run();

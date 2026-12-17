@@ -32,7 +32,7 @@ internal sealed partial class MainWindow
     private async Task Follow(RoomFollow guest)
     {
         if (following != null || room != null || closing) return;
-        if (playing || loading || switching != null || apple.Speed != 1)
+        if (playing || loading || engine.Switching || apple.Speed != 1)
         { Toast("Pause playback and set speed to 1× before joining."); return; }
         CloseDialog();
         using var lifetime = new CancellationTokenSource(TimeSpan.FromHours(2));
@@ -54,12 +54,12 @@ internal sealed partial class MainWindow
                 var step = RoomFollow.Decide(host, selected, apple.Playing, apple.Loading, apple.Position);
                 if (step == RoomFollow.Step.Start)
                 {
-                    ReleaseLocal();
+                    engine.ReleaseLocal();
                     hasSession = false;
                     recorded = "";
                     selected = host.Id;
                     resumes = 0;
-                    await apple.PlayTrack(CatalogLink.Track(selected, KnownSongs()));
+                    await apple.PlayTrack(CatalogLink.Track(selected, KnownSongs()), token);
                 }
                 else if (step == RoomFollow.Step.Pause && selected != "")
                 {

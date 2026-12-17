@@ -176,3 +176,17 @@ test('seeking a protected Gecko stream with an infinite media timeline uses Musi
     assert.equal(api.control('seek', 102, 429), true);
     assert.equal(song.currentTime, 90);
 });
+
+test('an end notification waiting for C# cannot advance a newly playing track', () => {
+    const { api, elements, Audio, listeners } = page();
+    const first = new Audio(205, true), second = new Audio(243, true);
+    elements.set('audio', [first, second]);
+    first.play();
+    first.pause();
+    listeners.get('ended')({ target: first });
+    second.play();
+    const state = api.read(.7, false);
+    assert.equal(state.ended, false);
+    assert.equal(state.playing, true);
+    assert.equal(state.duration, 243);
+});

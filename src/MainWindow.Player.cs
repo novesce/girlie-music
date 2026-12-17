@@ -12,19 +12,19 @@ namespace GirlieMusic;
 
 internal sealed partial class MainWindow
 {
-    private JsonObject localInfo = new();
-    private LosslessTrack? lossless;
-    private bool openingSource;
-    private bool isLocal => localInfo.Count != 0;
+    private JsonObject localInfo => engine.LocalInfo;
+    private LosslessTrack? lossless => engine.Lossless;
+    private bool openingSource => engine.Opening;
+    private bool isLocal => engine.IsLocal;
     private bool isVideo => !isLocal && apple.IsVideo;
     private bool isStation => !isLocal && apple.IsStation;
-    private bool loading => isLocal ? openingSource || local.Loading : apple.Loading;
+    private bool loading => engine.Loading;
     private bool offline => TextOf(localInfo, "kind") == "download";
     private bool direct => TextOf(localInfo, "kind") == "direct";
-    private bool playing => isLocal ? local.Playing : apple.Playing;
-    private double position => isLocal ? local.Position : apple.Position;
-    private double duration => isLocal ? local.Duration : apple.Duration;
-    private JsonObject current => isLocal ? localInfo : apple.Track;
+    private bool playing => engine.Playing;
+    private double position => engine.Position;
+    private double duration => engine.Duration;
+    private JsonObject current => engine.Track;
     private JsonObject nowPlaying => isStation ? apple.RadioSong ?? current : current;
     private bool shuffle, hasSession, seeking, volumeUpdating, discordActive, radioDeck;
     private int repeat;
@@ -36,29 +36,14 @@ internal sealed partial class MainWindow
     private Border now = null!;
     private WindowState normalState;
     private Size normalSize;
-    private CancellationTokenSource? switching;
-    private readonly SemaphoreSlim transition = new(1, 1);
     private async void SwitchOutput(Func<CancellationToken, Task> start)
     {
         LeaveRoom();
         if (closing) return;
-        switching?.Cancel();
-        using var next = new CancellationTokenSource();
-        switching = next;
-        try
-        {
-            await transition.WaitAsync(next.Token);
-            try
-            {
-                next.Token.ThrowIfCancellationRequested();
-                await start(next.Token);
-            }
-            finally { transition.Release(); }
-        }
+        try { await engine.Switch(start); }
         catch (OperationCanceledException) { }
         catch (IOException ex) { if (!closing) Toast(ex.Message); }
         catch (Exception) { if (!closing) Toast("Couldn’t switch playback. Choose a song and try again."); }
-        finally { if (switching == next) switching = null; }
     }
 
     private string? PlaybackSource(JsonObject song)
@@ -67,80 +52,37 @@ internal sealed partial class MainWindow
         return saved != null ? TextOf(saved, "url") : SourceFor(song);
     }
 
-    private void LocalFailure(string message)
-    {
-        if (closing || !isLocal || !local.Faulted) return;
-        ReleaseLocal(); UpdatePlayback(); Toast(message);
-    }
-
     private void SelectTrack(JsonObject song, bool automatic = false) => SwitchOutput(async token =>
     {
         bool fromLocal = isLocal;
-        if (isLocal) ReleaseLocal();
+        if (isLocal) engine.ReleaseLocal();
         recorded = ""; hasSession = true;
         bool preferCopy = Flag(song, "playCopy", Flag(prefs, "preferLossless"));
         song.Remove("playCopy");
         if (preferCopy && TextOf(song, "kind") != "music-video" && PlaybackSource(song) is { Length: > 0 } source)
         {
-            if (await PlaySource(source, song, token)) return;
+            if (await engine.PlaySource(source, song, token)) return;
             token.ThrowIfCancellationRequested();
             Toast("Lossless copy unavailable. Using Apple Music.");
         }
         if (!fromLocal) BeginAppleMix(song, automatic);
-        await apple.PlayTrack(song);
+        await apple.PlayTrack(song, token);
     });
 
     private void StreamLink(string link) => SwitchOutput(async token =>
     {
-        ReleaseLocal(); hasSession = false; recorded = ""; Send("reset");
+        engine.ReleaseLocal(); hasSession = false; recorded = ""; Send("reset");
         var info = new JsonObject { ["kind"] = "direct", ["title"] = "Audio stream", ["artist"] = "Direct link" };
-        if (!await PlaySource(link, info, token))
+        if (!await engine.PlaySource(link, info, token))
             Toast("Use a direct link to unprotected FLAC, ALAC or PCM WAV audio.");
     });
-
-    private async Task<bool> PlaySource(string source, JsonObject song, CancellationToken token)
-    {
-        CancelMix(true);
-        await apple.Stop();
-        token.ThrowIfCancellationRequested();
-        localInfo = song.DeepClone().AsObject();
-        openingSource = true;
-        UpdatePlayback();
-        try
-        {
-            lossless = await LosslessTrack.Open(source, token);
-            token.ThrowIfCancellationRequested();
-            if (direct && lossless.Name.Length > 0 && !lossless.Name.Contains("://"))
-                localInfo["title"] = lossless.Name;
-            lossless.Play(local);
-            return true;
-        }
-        catch (InvalidDataException) { ReleaseLocal(); return false; }
-        catch (OperationCanceledException) { ReleaseLocal(); throw; }
-        finally { openingSource = false; UpdatePlayback(); }
-    }
 
     private void PlayLocal(JsonObject info, bool automatic = false) => SwitchOutput(async token =>
     {
         if (CrossLocal(info, automatic)) return;
-        await apple.Stop();
-        token.ThrowIfCancellationRequested();
-        ReleaseLocal(); hasSession = false; Send("reset");
-        localInfo = info;
-        local.Play(TextOf(info, "url"));
-        UpdatePlayback();
+        hasSession = false; Send("reset");
+        await engine.PlayFile(info, token);
     });
-    private void ReleaseLocal()
-    {
-        CancelMix(true);
-        if (!isLocal) return;
-        local.Stop();
-        immersiveTrack?.Dispose();
-        immersiveTrack = null;
-        lossless?.Dispose();
-        lossless = null;
-        localInfo = new();
-    }
     private void PlayCopy(JsonObject song, bool useCopy)
     {
         var selection = song.DeepClone().AsObject();
@@ -165,8 +107,7 @@ internal sealed partial class MainWindow
         LeaveRoom();
         CancelMix();
         if (openingSource || isLocal && local.Loading) Stop();
-        else if (isLocal) local.Toggle();
-        else if (apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(apple.Toggle());
+        else if (isLocal || apple.IsStation || apple.Loading || apple.Duration > 0 || TextOf(current, "id") != "") Run(engine.Toggle());
         else if (page == "Downloads")
         {
             if (downloads.Count > 0) PlayDownload(0);
@@ -182,15 +123,14 @@ internal sealed partial class MainWindow
         LeaveRoom();
         CancelMix();
         if (openingSource || isLocal && local.Loading) { Stop(); return; }
-        if (isLocal) local.Pause();
-        else Run(apple.Pause());
+        Run(engine.Pause());
         UpdatePlayback();
     }
     private void Stop()
     {
         SwitchOutput(async _ =>
         {
-            ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
+            engine.ReleaseLocal(); Send("reset"); hasSession = false; recorded = "";
             await apple.Stop();
             UpdatePlayback();
         });
@@ -199,9 +139,7 @@ internal sealed partial class MainWindow
     {
         LeaveRoom();
         CancelMix();
-        value = Math.Clamp(value, 0, Math.Max(duration, 0));
-        if (isLocal) local.Seek(value);
-        else Run(apple.Seek(value));
+        Run(engine.Seek(value));
     }
     private void Advance(bool back = false, bool ended = false, bool overlapOnly = false)
     {
@@ -268,8 +206,7 @@ internal sealed partial class MainWindow
         volume = Math.Clamp(value, 0, 1);
         if (volume > 0) lastVolume = volume;
         if (Flag(prefs, "rememberVolume", true)) prefs["level"] = volume;
-        local.Volume = apple.Volume = volume;
-        if (outgoing != null) outgoing.Volume = volume;
+        engine.SetVolume(volume);
         if (volume == 0 || !isLocal) CancelMix();
         if (volumeBar != null)
         {

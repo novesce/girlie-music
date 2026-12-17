@@ -32,11 +32,12 @@ internal sealed partial class MainWindow
         }
         Detail("Source", lossless?.Buffer != null ? "HTTPS stream" : isLocal ? "Local file" : isVideo ? "Apple Music video" : isStation ? "Apple Music Radio" :
             apple.Preview ? "Apple Music preview" : "Apple Music");
+        Detail("Engine", isLocal ? "Girlie · libmpv" : "Girlie · " + MusicSurface.BrowserName);
         if (isStation && apple.RadioSong != null) Detail("Station", TextOf(current, "title"));
         if (spatial.Mix?.Scene == true) Detail("Headphones", "KEMAR · stereo");
         if (spatial.Mix != null && MixSettings.From(prefs).Enabled)
             Detail("Mixer", isVideo || isStation || direct || immersiveTrack != null ? "Direct" : offline ?
-                (outgoing != null ? "Crossfading" : $"Deck {(spatial.Mix.Deck == 0 ? "A" : "B")}") :
+                (engine.Outgoing != null ? "Crossfading" : $"Deck {(spatial.Mix.Deck == 0 ? "A" : "B")}") :
                 MixSettings.From(prefs).Apple ? "Stream transitions" : "Direct");
         Detail("Album", TextOf(song, "album"));
         if (spatial.Selected != "") Detail("Stereo effect", Path.GetFileNameWithoutExtension(spatial.Selected));

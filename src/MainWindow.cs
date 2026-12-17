@@ -17,8 +17,9 @@ internal sealed partial class MainWindow : Window
 {
     private readonly Client client;
     private readonly DesktopMedia media;
-    private readonly ApplePlayer apple = new();
-    private LocalPlayer local;
+    private readonly PlaybackEngine engine;
+    private ApplePlayer apple => engine.Apple;
+    private LocalPlayer local => engine.Local;
     private readonly JsonObject prefs = Settings.Read();
     private JsonObject db = new();
     private readonly Border frame = new(), body = new(), rail = new(), top = new(), content = new(), footer = new();
@@ -89,7 +90,10 @@ internal sealed partial class MainWindow : Window
         {
             if (!closing && !token.IsCancellationRequested) Reply(topic, JsonNode.Parse(json) as JsonObject ?? new(), error);
         }));
-        local = CreateDeck();
+        engine = new PlaybackEngine(new MusicSurface(), action => Dispatcher.UIThread.Post(action));
+        engine.Changed += () => { if (!closing) UpdatePlayback(); };
+        engine.Issue += message => { if (!closing) Toast(message); };
+        engine.ResetMixer += () => { if (!closing) CancelMix(true); };
         spatial = new SpatialOutput(RouteLocal, SpatialLost, NeedsGraph);
         spatialChanged += RefreshScene;
         media = new DesktopMedia((action, value) => Dispatcher.UIThread.Post(() => MediaCommand(action, value)));
@@ -100,7 +104,7 @@ internal sealed partial class MainWindow : Window
             if (closing) return;
             Toast("Sign in to Apple Music to continue listening.");
         };
-        apple.Finished += () => { if (!isLocal) Advance(false, true); };
+        engine.Finished += () => { if (!closing) Advance(false, true); };
         pulse.Tick += (_, _) =>
         {
             if (closing) return;
@@ -109,7 +113,7 @@ internal sealed partial class MainWindow : Window
             if (sleepAt > 0 && now >= sleepAt) { sleepAt = 0; Pause(); Toast("Sleep timer finished"); }
             if (lossless?.Failed == true)
             {
-                ReleaseLocal();
+                engine.ReleaseLocal();
                 Toast("The audio transfer stopped early. Check the connection and try again.");
                 UpdatePlayback();
             }
@@ -168,15 +172,13 @@ internal sealed partial class MainWindow : Window
         apiLifetime.Dispose();
         StopRoom();
         LeaveRoom();
-        switching?.Cancel();
+        engine.CancelSelection();
         DisposeTray();
         pulse.Stop(); fade.Stop(); sourceCts?.Cancel(); Hide();
         Settings.Write(prefs);
         media.Dispose();
-        ReleaseLocal();
         spatial.Dispose();
-        local.Dispose();
-        try { await Task.WhenAll(apple.DisposeAsync().AsTask(), client.Close(), pluginWrites).WaitAsync(TimeSpan.FromSeconds(7)); }
+        try { await Task.WhenAll(engine.DisposeAsync().AsTask(), client.Close(), pluginWrites).WaitAsync(TimeSpan.FromSeconds(7)); }
         catch (Exception) { /* Exit even if an external process has stopped responding. */ }
         closed = true;
         Dispatcher.UIThread.Post(Close);
@@ -194,7 +196,7 @@ internal sealed partial class MainWindow : Window
             ClearCollections();
         }
         apple.Market = Market; apple.AllowPreviews = Flag(prefs, "allowPreviews");
-        apple.Volume = local.Volume = volume;
+        engine.SetVolume(volume);
         ConfigureSpeed();
     }
     private void SaveSettings()
@@ -315,18 +317,9 @@ internal sealed partial class MainWindow : Window
         AccountUI();
     }
     private string accountState = "";
-    private bool wasApplePlaying;
     private void PlayerChanged()
     {
         if (closing) return;
-        // A new play event in the Apple window should take over from
-        // offline playback. Ignore updates while pausing the previous song.
-        if (isLocal && apple.Playing && !wasApplePlaying)
-        {
-            switching?.Cancel();
-            if (!openingSource) ReleaseLocal();
-        }
-        wasApplePlaying = apple.Playing;
         if (login && apple.Authorized) { login = false; Activate(); }
         if (apple.SessionError != "" || (!apple.Checking && !apple.SigningIn && apple.AccountStatus == "guest")) login = false;
         SyncLibraryConnection();

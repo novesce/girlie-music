@@ -72,6 +72,28 @@ the Cider bridge with in-memory plugin fixtures.
   delayed acknowledgements and cancellation. These tests leave real
   Apple Music libraries unchanged.
 
+## C# playback engine
+
+`PlaybackEngineTests` checks rapid selections, Stop during a delayed
+player launch and repeated end notifications. With `GIRLIE_TEST_MEDIA=1`,
+the engine overlaps two silent local decks, checks speed and volume
+during the handoff, retires the first deck and seeks while paused.
+These tests use a simulated subscription session.
+
+The optional Firefox check requires network access and uses a temporary
+profile. It loads the Apple Music home page, checks that the notification
+channel is isolated from the page, and triggers a media event with a silent
+canvas stream. It leaves the signed-in profile alone and plays no song.
+
+```bash
+GIRLIE_TEST_FIREFOX=1 dotnet run --project tests/Tests.csproj -c Release -- --check-surfaces
+```
+
+To check a subscription separately, start a song in Girlie and press
+**Ctrl+I**. Look for Firefox under **Engine**. Check that playback
+continues past the preview, try a pause and a seek, then switch tracks
+twice. A guest check alone cannot verify subscription playback.
+
 ## Song switching
 
 The JavaScript tests simulate an adjacent match, insertion at the end of

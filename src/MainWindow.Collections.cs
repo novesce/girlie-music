@@ -107,11 +107,11 @@ internal sealed partial class MainWindow
     private void PlayStation(JsonObject station)
     {
         if (TextOf(apple.Track, "stationId") == TextOf(station, "id") && isStation) { Toggle(); return; }
-        SwitchOutput(async _ =>
+        SwitchOutput(async token =>
         {
-            ReleaseLocal(); hasSession = false; recorded = "";
+            engine.ReleaseLocal(); hasSession = false; recorded = "";
             Send("reset");
-            await apple.PlayStation(station);
+            await apple.PlayStation(station, token);
         });
     }
 }

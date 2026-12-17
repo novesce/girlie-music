@@ -71,6 +71,7 @@
     }
     document.addEventListener('play', event => {
         if (event.target instanceof HTMLAudioElement) {
+            ended = blocked = false;
             recentAudio = event.target;
             recentAudio.volume = level;
             if (speed !== null) applySpeed(recentAudio, speed);

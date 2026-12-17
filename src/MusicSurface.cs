@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
-internal sealed class MusicSurface : IMusicSurface
+internal sealed class MusicSurface(string? profileRoot = null) : IMusicSurface, IMediaEvents
 {
     private readonly SemaphoreSlim navigation = new(1);
     private FirefoxConnection? connection;
@@ -12,6 +12,10 @@ internal sealed class MusicSurface : IMusicSurface
     public bool Interactive { get; private set; }
     private int document;
     public event Action? DocumentChanged;
+    public event Action? MediaChanged;
+    private const string Channel = "Girlie.Media";
+    private string? observerRealm;
+    private bool signals, observing;
     public bool IsOpen => connection?.Running == true && tab != null;
 
     internal static bool IsMusic(string url) => Uri.TryCreate(url, UriKind.Absolute, out var parsed)
@@ -49,10 +53,10 @@ internal sealed class MusicSurface : IMusicSurface
 
     internal static string BrowserName => Firefox()?.Name ?? "Firefox";
 
-    private static string Profile(string channel)
+    private string Profile(string channel)
     {
-        var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "girlie-music", channel);
+        var profile = Path.Combine(profileRoot ?? Path.Combine(Environment.GetFolderPath(
+            Environment.SpecialFolder.LocalApplicationData), "girlie-music"), channel);
         if (OperatingSystem.IsLinux()) Directory.CreateDirectory(profile, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         InitializeProfile(profile);
         return profile;
@@ -105,10 +109,20 @@ internal sealed class MusicSurface : IMusicSurface
         void Handle(string method, JsonObject args)
         {
             if (disposed || c != connection) return;
+            if (method == "script.message")
+            {
+                if (musicPage && tab != null && observerRealm != null &&
+                    (string?)args["channel"] == Channel && (string?)args["source"]?["context"] == tab &&
+                    (string?)args["source"]?["realm"] == observerRealm && (string?)args["data"]?["value"] == "")
+                    MediaChanged?.Invoke();
+                return;
+            }
             if (method == "Disconnected") tab = null;
             else if (tab == null || (string?)args["context"] != tab) return;
             else if (method == "browsingContext.contextDestroyed") tab = null;
             else if (method != "browsingContext.navigationCommitted") return;
+            observing = false;
+            observerRealm = null;
             musicPage = tab != null && IsMusic((string?)args["url"] ?? "");
             document++;
             DocumentChanged?.Invoke();
@@ -130,6 +144,12 @@ internal sealed class MusicSurface : IMusicSurface
             events = new[] { "browsingContext.navigationCommitted", "browsingContext.contextDestroyed" },
             contexts = new[] { tab }
         });
+        try
+        {
+            await c.Call("session.subscribe", new { events = new[] { "script.message" }, contexts = new[] { tab } });
+            signals = true;
+        }
+        catch (IOException) { signals = false; } // Older Firefox builds can still use timer reads.
     }
 
     public async Task Navigate(string url, bool interactive)
@@ -151,7 +171,28 @@ internal sealed class MusicSurface : IMusicSurface
         if (!IsOpen || !musicPage || disposed) return null;
         int before = document;
         var target = new JsonObject { ["context"] = tab };
-        if (isolated) target["sandbox"] = "Girlie.Transport";
+        if (isolated)
+        {
+            target["sandbox"] = "Girlie.Transport";
+            if (signals && !observing)
+            {
+                observing = true;
+                try
+                {
+                    var result = await connection!.Call("script.callFunction", new
+                    {
+                        target, awaitPromise = false,
+                        functionDeclaration = "(notify) => { if (location.origin !== 'https://music.apple.com' || window !== window.top) return; " +
+                            "globalThis.girlieMediaChanged = notify;\n" + MediaObserver.Install + "\n}",
+                        arguments = new[] { new { type = "channel", value = new { channel = Channel } } }
+                    });
+                    if (before != document || !musicPage || disposed) return null;
+                    if ((string?)result["type"] == "success") observerRealm = (string?)result["realm"];
+                }
+                catch (IOException) { /* No events. State reads still work. */ }
+            }
+        }
+        if (before != document || !IsOpen || disposed) return null;
         var response = await connection!.Call("script.evaluate", new
         {
             target, awaitPromise = true, userActivation = true,
@@ -174,7 +215,8 @@ internal sealed class MusicSurface : IMusicSurface
         var old = connection;
         connection = null;
         tab = null;
-        musicPage = false;
+        observerRealm = null;
+        observing = signals = musicPage = false;
         document++;
         if (old != null) await old.DisposeAsync();
     }

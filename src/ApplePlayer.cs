@@ -5,6 +5,13 @@ using System.Text.Json.Nodes;
 
 namespace GirlieMusic;
 
+// A media event only wakes a read. Neither commands nor song metadata
+// are accepted from the notification channel.
+internal interface IMediaEvents
+{
+    event Action? MediaChanged;
+}
+
 internal interface IMusicSurface : IAsyncDisposable
 {
     bool IsOpen { get; }
@@ -39,10 +46,10 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private Task? poller;
     private bool active, navigating, attached, checkedSession, requestedLogin, loginWindow;
     private bool pending, resumeAfterLogin, changedStore;
-    private int document, serial;
+    private int document, serial, preparing;
     private long checkBy, loginBy, playBy, grace, lastRead;
     private double volume = 0.7, speed = 1;
-    private bool speedWarning;
+    private bool speedWarning, endArmed;
     private static long Now => Environment.TickCount64;
 
     public string Market { get; set; } = "th";
@@ -94,11 +101,11 @@ internal sealed class ApplePlayer : IAsyncDisposable
     public event Action? Changed, Finished, LoginRequired;
     public event Action<string>? Issue;
 
-    public ApplePlayer() : this(new MusicSurface()) { }
     internal ApplePlayer(IMusicSurface surface)
     {
         this.surface = surface;
         surface.DocumentChanged += DocumentChanged;
+        if (surface is IMediaEvents events) events.MediaChanged += Wake;
     }
     private static bool Country(string value) => value.Length == 2 && value.All(char.IsAsciiLetterLower);
     private string Home => $"https://music.apple.com/{(Country(Market) ? Market : "us")}/home";
@@ -125,7 +132,9 @@ internal sealed class ApplePlayer : IAsyncDisposable
 
     private void Wake()
     {
-        if (active && wake.CurrentCount == 0) wake.Release();
+        if (!active || lifetime.IsCancellationRequested || wake.CurrentCount != 0) return;
+        try { wake.Release(); }
+        catch (SemaphoreFullException) { /* Concurrent media signals share one read. */ }
     }
 
     private void DocumentChanged()
@@ -141,7 +150,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         document++;
         bool hadAccount = Authorized;
         Authorized = false;
-        attached = checkedSession = Playing = Preview = ProtectedAudio = false;
+        endArmed = attached = checkedSession = Playing = Preview = ProtectedAudio = false;
         RadioSong = null;
         VideoWidth = VideoHeight = 0;
         AccountStatus = "unknown";
@@ -263,17 +272,17 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private static bool CatalogNumber(string id) =>
         id.Length is >= 1 and <= 20 && id[0] != '0' && id.All(char.IsAsciiDigit);
 
-    public Task PlayTrack(JsonObject song)
+    public Task PlayTrack(JsonObject song, CancellationToken token = default)
     {
         if (!CatalogNumber(song["id"]?.ToString() ?? "") || song["stationId"] != null)
         {
             Issue?.Invoke("Choose a song from Apple Music with a catalog ID.");
             return Task.CompletedTask;
         }
-        return Play(song);
+        return Play(song, token);
     }
 
-    public Task PlayStation(JsonObject station)
+    public Task PlayStation(JsonObject station, CancellationToken token = default)
     {
         var id = Text(station["id"]);
         if (!id.StartsWith("ra.", StringComparison.Ordinal) || !CatalogNumber(id[3..]))
@@ -289,14 +298,17 @@ internal sealed class ApplePlayer : IAsyncDisposable
             ["artist"] = Text(station["artist"]),
             ["artwork"] = Text(station["artwork"]),
             ["url"] = Text(station["url"])
-        });
+        }, token);
     }
 
-    private async Task Play(JsonObject selection)
+    private async Task Play(JsonObject selection, CancellationToken token = default)
     {
-        serial++;
+        token.ThrowIfCancellationRequested();
+        // Opening a cold player can take seconds. A selection superseded
+        // during navigation must never reach the signed-in queue.
+        int request = preparing = ++serial;
         loginWindow = requestedLogin = false;
-        changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
+        endArmed = changedStore = resumeAfterLogin = Playing = Preview = ProtectedAudio = false;
         Position = Duration = 0;
         VideoWidth = VideoHeight = 0;
         Track = selection;
@@ -304,7 +316,17 @@ internal sealed class ApplePlayer : IAsyncDisposable
         playBy = Now + 30000;
         Publish();
         await Open(Home, ensure: true, interactive: IsVideo);
+        if (request != serial || lifetime.IsCancellationRequested) return;
         if (active && IsVideo && surface.Interactive) await FocusWindow();
+        if (request != serial || lifetime.IsCancellationRequested) return;
+        preparing = 0;
+        if (token.IsCancellationRequested)
+        {
+            pending = false;
+            Publish();
+            return;
+        }
+        playBy = Now + 30000;
         Wake();
     }
 
@@ -327,7 +349,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
     private async Task Pause(int selection)
     {
         bool cancel = pending;
-        pending = resumeAfterLogin = false;
+        endArmed = pending = resumeAfterLogin = false;
         if (cancel && attached)
         {
             try { await surface.Evaluate("globalThis.girlieKit?.cancel()"); }
@@ -454,7 +476,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         if (AccountStatus == "dialog") requestedLogin = false;
         bool previews = AllowPreviews && !IsStation && !IsVideo;
         bool ready = Authorized || previews || (!Checking && AccountStatus == "guest");
-        bool queue = pending && !SigningIn && ready;
+        bool queue = pending && preparing != selection && !SigningIn && ready;
         var id = queue ? Track["id"]?.ToString() ?? "" : "";
         var args = IsVideo
             ? $"\"\",false,\"\",{JsonSerializer.Serialize(id)},{Number(volume)},{rate}"
@@ -494,7 +516,7 @@ internal sealed class ApplePlayer : IAsyncDisposable
         }
         // If this read first established authorization, the pending song
         // couldn't have been queued yet. Submit it without a timer round trip.
-        if (pending && !queue && Authorized) Wake();
+        if (pending && preparing != selection && !queue && Authorized) Wake();
 
         // Ignore unrelated audio and animation elements on the Apple page.
         if (IsVideo) media = status["video"] as JsonObject ?? new();
@@ -608,12 +630,18 @@ internal sealed class ApplePlayer : IAsyncDisposable
         }
         Publish();
         if ((bool?)media["blocked"] == true) Issue?.Invoke("Press Play again to continue.");
-        if ((bool?)media["ended"] == true && !SigningIn) Finished?.Invoke();
+        if (Playing) endArmed = true;
+        else if (endArmed && !SigningIn && (bool?)media["ended"] == true)
+        {
+            endArmed = false;
+            Finished?.Invoke();
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
         surface.DocumentChanged -= DocumentChanged;
+        if (surface is IMediaEvents events) events.MediaChanged -= Wake;
         lifetime.Cancel();
         await surface.DisposeAsync();
         if (poller != null) await poller;

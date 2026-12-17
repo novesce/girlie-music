@@ -140,6 +140,7 @@ internal static class MediaTests
         Check(gen.ExitCode == 0, "generate FLAC and float WAV fixtures");
         string Url(string file) => new Uri(Path.Combine(folder, file)).AbsoluteUri;
         string flac = Url("Song #1 ふ.flac"), wav = Url("track.wav");
+        await PlaybackEngineTests.Decks(flac, wav);
         int ended = 0;
         var errors = new ConcurrentQueue<string>();
         using var player = new LocalPlayer(() => Interlocked.Increment(ref ended), errors.Enqueue, silent: true);
